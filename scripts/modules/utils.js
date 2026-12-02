@@ -562,8 +562,8 @@ export class Utils {
 
   /**
    * Build a GFM pipe table from plain-text cells. Cell whitespace is collapsed
-   * and backslashes/pipes are escaped so the Markdown renderer splits the row
-   * back into the same cells.
+   * and pipes are escaped so the Markdown renderer splits the row back into
+   * the same cells.
    * @param {string[][]} rows first row is the header
    * @param {string[]} [alignments] 'left' | 'center' | 'right' | ''
    * @returns {string}
@@ -579,8 +579,11 @@ export class Utils {
     const cell = (value) =>
       this._foldHtmlWhitespace(value)
         .replace(/^\s+|\s+$/g, ref)
-        .replace(/\\/g, '\\\\')
-        .replace(/\|/g, '\\|');
+        // Escape only what the row syntax needs: a pipe, plus any backslash
+        // run right before it. Other backslashes stay as written, like the
+        // rest of this plain-text conversion, so `C:\Temp` in backticks is
+        // not doubled.
+        .replace(/(\\*)\|/g, (_m, bs) => bs + bs + '\\|');
     const line = (row) =>
       '| ' +
       Array.from({ length: width }, (_v, i) => cell(row[i])).join(' | ') +

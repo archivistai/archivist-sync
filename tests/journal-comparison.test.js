@@ -203,7 +203,7 @@ test('HTML table cells convert back to a Markdown table that renders the same ce
       '| Item | Qty |',
       '| --- | ---: |',
       '| Lantern | 2 |',
-      '| C:\\\\ | a\\|b |',
+      '| C:\\ | a\\|b |',
       '| multi line |  |',
     ].join('\n')
   );
@@ -387,5 +387,19 @@ test('fallback renderer matches markdown-it on bare one-column delimiters and bl
   assert.equal(
     Utils.markdownToStoredHtml(['Title', '---'].join('\n')).includes('<table>'),
     false
+  );
+});
+
+test('table cells keep backslashes in literal backticks and before pipes', () => {
+  const markdown = Utils._markdownTableFromCells([
+    ['Path'],
+    ['`C:\\Temp`'],
+    ['x\\|y'],
+  ]);
+  assert.equal(markdown, '| Path |\n| --- |\n| `C:\\Temp` |\n| x\\\\\\|y |');
+  assert.equal(
+    Utils.markdownToStoredHtml(markdown),
+    '<table><thead><tr><th>Path</th></tr></thead><tbody>' +
+      '<tr><td><code>C:\\Temp</code></td></tr><tr><td>x\\|y</td></tr></tbody></table>'
   );
 });
