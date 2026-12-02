@@ -279,3 +279,10 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
     '\n\nParty loot\n\n| Item | Qty |\n| --- | ---: |\n| Lantern | 2 |\n\n'
   );
 });
+
+test('table cell conversion keeps non-breaking and em spaces', () => {
+  assert.equal(
+    Utils._markdownTableFromCells([['Name'], ['A B'], [' x \n\t y ']]),
+    '| Name |\n| --- |\n| A B |\n|  x y |'
+  );
+});

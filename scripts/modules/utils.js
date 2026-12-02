@@ -545,6 +545,19 @@ export class Utils {
   }
 
   /**
+   * Collapse runs of HTML's collapsible whitespace (space, tab, CR, LF, FF)
+   * to one space and trim them. Non-breaking, em and other Unicode spaces
+   * render with their own width, so they are kept as written.
+   * @param {string} value
+   * @returns {string}
+   */
+  static _foldHtmlWhitespace(value) {
+    return String(value ?? '')
+      .replace(/[ \t\n\r\f]+/g, ' ')
+      .replace(/^ | $/g, '');
+  }
+
+  /**
    * Build a GFM pipe table from plain-text cells. Cell whitespace is collapsed
    * and backslashes/pipes are escaped so the Markdown renderer splits the row
    * back into the same cells.
@@ -556,9 +569,7 @@ export class Utils {
     const width = Math.max(0, ...rows.map((row) => row.length));
     if (!width) return '';
     const cell = (value) =>
-      String(value ?? '')
-        .replace(/\s+/g, ' ')
-        .trim()
+      this._foldHtmlWhitespace(value)
         .replace(/\\/g, '\\\\')
         .replace(/\|/g, '\\|');
     const line = (row) =>
@@ -600,11 +611,7 @@ export class Utils {
       // lost when the table element is replaced.
       const caption = Array.from(table.children)
         .filter((c) => /^CAPTION$/i.test(c.tagName))
-        .map((c) =>
-          String(c.textContent || '')
-            .replace(/\s+/g, ' ')
-            .trim()
-        )
+        .map((c) => this._foldHtmlWhitespace(c.textContent))
         .filter(Boolean)
         .join(' ');
       const lead = caption ? '\n\n' + caption : '';
