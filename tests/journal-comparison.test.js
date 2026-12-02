@@ -281,6 +281,29 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
   preRoot.ownerDocument = doc;
   Utils._replaceHtmlTablesWithMarkdown(preRoot);
   assert.equal(preRoot.children[0], preTable);
+
+  const br = Utils._HTML_BREAK;
+  // Edge breaks (Foundry wraps cell text in <p>) still convert to a table.
+  const pTable = el('TABLE', [
+    el('TR', [el('TH', [text(`\n  Item${br}${br}`)])]),
+    el('TR', [el('TD', [text(`Lantern${br}${br}\n`)])]),
+  ]);
+  const pRoot = el('DIV', [pTable]);
+  pRoot.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(pRoot);
+  assert.equal(
+    pRoot.children[0].text,
+    '\n\n| Item |\n| --- |\n| Lantern |\n\n'
+  );
+  // An interior break (<br> or a second paragraph) keeps the table as text.
+  const brTable = el('TABLE', [
+    el('TR', [el('TH', [text('Item')])]),
+    el('TR', [el('TD', [text(`first${br}second`)])]),
+  ]);
+  const brRoot = el('DIV', [brTable]);
+  brRoot.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(brRoot);
+  assert.equal(brRoot.children[0], brTable);
   assert.equal(
     root.children[0].text,
     '\n\nParty loot\n\n| Item | Qty |\n| --- | ---: |\n| Lantern | 2 |\n\n'

@@ -524,18 +524,21 @@ export class Utils {
     const s = String(value ?? '');
     if (!s) return '';
     try {
-      // Insert explicit newlines for common block elements before stripping tags
+      // Mark explicit breaks for common block elements before stripping tags.
+      // A marker (not a plain newline) lets table conversion tell an
+      // editor-made break apart from collapsible source whitespace.
+      const br = this._HTML_BREAK;
       let pre = s
         .replace(/\r\n/g, '\n')
-        .replace(/<br\s*\/?>(?!\n)/gi, '\n')
-        .replace(/<\/p\s*>/gi, '\n\n')
-        .replace(/<\/(div|section|article|header|footer|aside)\s*>/gi, '\n\n')
-        .replace(/<li\b[^>]*>/gi, '\n• ')
-        .replace(/<\/(h1|h2|h3|h4|h5|h6)\s*>/gi, '\n\n');
+        .replace(/<br\s*\/?>\n?/gi, br)
+        .replace(/<\/p\s*>/gi, br + br)
+        .replace(/<\/(div|section|article|header|footer|aside)\s*>/gi, br + br)
+        .replace(/<li\b[^>]*>/gi, br + '• ')
+        .replace(/<\/(h1|h2|h3|h4|h5|h6)\s*>/gi, br + br);
       const tmp = document.createElement('div');
       tmp.innerHTML = pre;
       this._replaceHtmlTablesWithMarkdown(tmp);
-      let text = tmp.textContent || tmp.innerText || '';
+      let text = (tmp.textContent || tmp.innerText || '').replaceAll(br, '\n');
       // Normalize multiple blank lines to at most two to create paragraphs
       text = text.replace(/\n{3,}/g, '\n\n');
       return text.trim();
@@ -595,6 +598,8 @@ export class Utils {
    * textContent-based HTML-to-Markdown conversion keeps rows and cells.
    * @param {Element} root
    */
+  static _HTML_BREAK = '\uE002';
+
   static _replaceHtmlTablesWithMarkdown(root) {
     const tables = Array.from(root?.querySelectorAll?.('table') ?? []);
     // Innermost first so nested tables are flattened into their parent cell.
@@ -615,7 +620,11 @@ export class Utils {
       // lost when the table element is replaced.
       const caption = Array.from(table.children)
         .filter((c) => /^CAPTION$/i.test(c.tagName))
-        .map((c) => this._foldHtmlWhitespace(c.textContent))
+        .map((c) =>
+          this._foldHtmlWhitespace(
+            String(c.textContent || '').replaceAll(this._HTML_BREAK, ' ')
+          )
+        )
         .filter(Boolean)
         .join(' ');
       const lead = caption ? '\n\n' + caption : '';
@@ -633,10 +642,19 @@ export class Utils {
           .toLowerCase();
         return ['left', 'center', 'right'].includes(align) ? align : '';
       });
-      const markdown = this._markdownTableFromCells(
-        nonEmpty.map((cells) => cells.map((c) => c.textContent || '')),
-        alignments
+      // Breaks at a cell's edges (e.g. the <p> Foundry's editor wraps cell
+      // text in) are dropped; a break inside a cell cannot be written in a
+      // pipe row, so such a table is left to plain text extraction.
+      const br = this._HTML_BREAK;
+      const edge = new RegExp(
+        `^[ \\t\\n\\r\\f${br}]+|[ \\t\\n\\r\\f${br}]+$`,
+        'g'
       );
+      const texts = nonEmpty.map((cells) =>
+        cells.map((c) => String(c.textContent || '').replace(edge, ''))
+      );
+      if (texts.some((row) => row.some((t) => t.includes(br)))) continue;
+      const markdown = this._markdownTableFromCells(texts, alignments);
       table.replaceWith(doc.createTextNode(lead + '\n\n' + markdown + '\n\n'));
     }
   }
