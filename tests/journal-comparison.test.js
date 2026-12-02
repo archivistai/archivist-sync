@@ -304,6 +304,21 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
   brRoot.ownerDocument = doc;
   Utils._replaceHtmlTablesWithMarkdown(brRoot);
   assert.equal(brRoot.children[0], brTable);
+
+  // Merged cells (rowspan/colspan) keep the table as text so later cells
+  // are not shifted into the wrong column.
+  const spanTable = el('TABLE', [
+    el('TR', [el('TH', [text('Item')]), el('TH', [text('Qty')])]),
+    el('TR', [
+      el('TD', [text('Lantern')], { rowspan: '2' }),
+      el('TD', [text('2')]),
+    ]),
+    el('TR', [el('TD', [text('3')])]),
+  ]);
+  const spanRoot = el('DIV', [spanTable]);
+  spanRoot.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(spanRoot);
+  assert.equal(spanRoot.children[0], spanTable);
   assert.equal(
     root.children[0].text,
     '\n\nParty loot\n\n| Item | Qty |\n| --- | ---: |\n| Lantern | 2 |\n\n'

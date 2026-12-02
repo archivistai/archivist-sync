@@ -621,6 +621,13 @@ export class Utils {
         Array.from(tr.children).filter((c) => /^(TD|TH)$/i.test(c.tagName))
       );
       const nonEmpty = cellRows.filter((cells) => cells.length);
+      // Merged cells have no pipe-table form; enumerating them per row would
+      // shift later cells into the wrong column, so keep the table as text.
+      const spans = (c) =>
+        ['rowspan', 'colspan'].some(
+          (name) => Number(c.getAttribute(name) || 1) > 1
+        );
+      if (nonEmpty.some((cells) => cells.some(spans))) continue;
       const doc = root.ownerDocument;
       // Keep the caption as a paragraph above the table so its text is not
       // lost when the table element is replaced.
