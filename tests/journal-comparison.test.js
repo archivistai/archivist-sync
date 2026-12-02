@@ -215,3 +215,15 @@ test('HTML table cells convert back to a Markdown table that renders the same ce
       '<tr><td>multi line</td><td style="text-align:right"></td></tr></tbody></table>'
   );
 });
+
+test('a pipe-less body row stays in the table as a single padded cell', () => {
+  const markdown = ['A | B', '--- | ---', 'only A', 'x | y', '', 'After'].join(
+    '\n'
+  );
+  assert.equal(
+    Utils.markdownToStoredHtml(markdown),
+    '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody>' +
+      '<tr><td>only A</td><td></td></tr><tr><td>x</td><td>y</td></tr>' +
+      '</tbody></table><p>After</p>'
+  );
+});

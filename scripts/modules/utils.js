@@ -1097,9 +1097,17 @@ export class Utils {
         const header = renderRow(this._splitMarkdownTableRow(line), 'th');
         const rows = [];
         i += 2;
-        while (i < lines.length && !isBlockStart(lines[i])) {
-          const cells = this._splitMarkdownTableRow(lines[i]);
-          if (!cells.length) break;
+        while (
+          i < lines.length &&
+          !isBlank(lines[i]) &&
+          !isBlockStart(lines[i])
+        ) {
+          // GFM allows a body row without pipes: it is a single cell and the
+          // remaining columns are padded.
+          const split = this._splitMarkdownTableRow(lines[i]);
+          const cells = split.length
+            ? split
+            : [lines[i].trim().replace(/\\\|/g, '|')];
           rows.push(renderRow(cells, 'td'));
           i += 1;
         }
