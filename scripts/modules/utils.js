@@ -578,7 +578,10 @@ export class Utils {
       Array.from(m, (ch) => `&#x${ch.codePointAt(0).toString(16)};`).join('');
     const cell = (value) =>
       this._foldHtmlWhitespace(value)
-        .replace(/^\s+|\s+$/g, ref)
+        .replace(/^\s+/, ref)
+        // A backslash run before the trailing reference would escape its `&`,
+        // so it is doubled to stay literal.
+        .replace(/(\\*)(\s+)$/, (_m, bs, sp) => bs + bs + ref(sp))
         // Escape only what the row syntax needs: a pipe, plus any backslash
         // run right before it. Other backslashes stay as written, like the
         // rest of this plain-text conversion, so `C:\Temp` in backticks is
@@ -1125,6 +1128,10 @@ export class Utils {
         };
         const header = renderRow(this._splitMarkdownTableRow(line), 'th');
         const rows = [];
+        // Same guard as markdown-it: stop the table once padding short rows
+        // would add more than 0x10000 empty cells, so a small journal cannot
+        // expand into a huge DOM.
+        let autocompleted = 0;
         i += 2;
         while (
           i < lines.length &&
@@ -1138,6 +1145,8 @@ export class Utils {
           const cells = split.length
             ? split
             : [lines[i].trim().replace(/\\\|/g, '|')];
+          autocompleted += alignment.length - cells.length;
+          if (autocompleted > 0x10000) break;
           rows.push(renderRow(cells, 'td'));
           i += 1;
         }

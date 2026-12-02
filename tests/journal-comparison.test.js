@@ -439,3 +439,23 @@ test('indented code is never promoted to a table, as in markdown-it', () => {
     ended.startsWith('<table><thead><tr><th>A</th></tr></thead></table>')
   );
 });
+
+test('fallback table padding is capped like markdown-it', () => {
+  const header = '|' + ' h |'.repeat(500);
+  const delimiter = '|' + ' --- |'.repeat(500);
+  const body = Array.from({ length: 200 }, () => 'x').join('\n');
+  const html = Utils.markdownToStoredHtml([header, delimiter, body].join('\n'));
+  // 499 padded cells per row: the table stops after 131 rows (> 0x10000).
+  assert.equal(html.match(/<tr>/g).length, 1 + 131);
+  assert.ok(html.endsWith('</p>'));
+});
+
+test('a backslash before a trailing non-breaking space stays literal', () => {
+  const markdown = Utils._markdownTableFromCells([['Name'], ['a\\ ']]);
+  assert.equal(markdown, '| Name |\n| --- |\n| a\\\\&#xa0; |');
+  assert.equal(
+    Utils.markdownToStoredHtml(markdown),
+    '<table><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>a\\&#xa0;</td></tr></tbody></table>'
+  );
+});
