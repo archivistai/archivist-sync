@@ -595,8 +595,25 @@ export class Utils {
         Array.from(tr.children).filter((c) => /^(TD|TH)$/i.test(c.tagName))
       );
       const nonEmpty = cellRows.filter((cells) => cells.length);
+      const doc = root.ownerDocument;
+      // Keep the caption as a paragraph above the table so its text is not
+      // lost when the table element is replaced.
+      const caption = Array.from(table.children)
+        .filter((c) => /^CAPTION$/i.test(c.tagName))
+        .map((c) =>
+          String(c.textContent || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+        )
+        .filter(Boolean)
+        .join(' ');
+      const lead = caption ? '\n\n' + caption : '';
       if (!nonEmpty.length) {
-        table.replaceWith(root.ownerDocument.createTextNode('\n\n'));
+        // No cells to tabulate: keep whatever text the table held, caption
+        // included.
+        table.replaceWith(
+          doc.createTextNode('\n\n' + (table.textContent || '') + '\n\n')
+        );
         continue;
       }
       const alignments = nonEmpty[0].map((c) => {
@@ -609,9 +626,7 @@ export class Utils {
         nonEmpty.map((cells) => cells.map((c) => c.textContent || '')),
         alignments
       );
-      table.replaceWith(
-        root.ownerDocument.createTextNode('\n\n' + markdown + '\n\n')
-      );
+      table.replaceWith(doc.createTextNode(lead + '\n\n' + markdown + '\n\n'));
     }
   }
 

@@ -227,3 +227,55 @@ test('a pipe-less body row stays in the table as a single padded cell', () => {
       '</tbody></table><p>After</p>'
   );
 });
+
+test('HTML table conversion keeps the caption as a paragraph above the table', () => {
+  const doc = { createTextNode: (text) => ({ text }) };
+  const el = (tagName, children = [], attrs = {}) => {
+    const node = {
+      tagName,
+      children,
+      parent: null,
+      style: {},
+      getAttribute: (name) => attrs[name] ?? null,
+      get textContent() {
+        return attrs.text ?? children.map((c) => c.textContent).join('');
+      },
+      closest(tag) {
+        let n = this;
+        while (n && n.tagName.toLowerCase() !== tag) n = n.parent;
+        return n;
+      },
+      querySelectorAll(tag) {
+        const found = [];
+        const walk = (n) =>
+          n.children.forEach((c) => {
+            if (c.tagName.toLowerCase() === tag) found.push(c);
+            walk(c);
+          });
+        walk(this);
+        return found;
+      },
+      replaceWith(replacement) {
+        this.parent.children[this.parent.children.indexOf(this)] = replacement;
+      },
+    };
+    children.forEach((c) => (c.parent = node));
+    return node;
+  };
+  const text = (t) => el('#text', [], { text: t });
+  const table = el('TABLE', [
+    el('CAPTION', [text('  Party   loot ')]),
+    el('TR', [
+      el('TH', [text('Item')]),
+      el('TH', [text('Qty')], { align: 'right' }),
+    ]),
+    el('TR', [el('TD', [text('Lantern')]), el('TD', [text('2')])]),
+  ]);
+  const root = el('DIV', [table]);
+  root.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(root);
+  assert.equal(
+    root.children[0].text,
+    '\n\nParty loot\n\n| Item | Qty |\n| --- | ---: |\n| Lantern | 2 |\n\n'
+  );
+});
