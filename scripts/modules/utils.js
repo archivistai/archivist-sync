@@ -599,6 +599,10 @@ export class Utils {
     const tables = Array.from(root?.querySelectorAll?.('table') ?? []);
     // Innermost first so nested tables are flattened into their parent cell.
     for (const table of tables.reverse()) {
+      // A pipe-table cell cannot hold line breaks, so a table with
+      // preformatted content is left to plain text extraction rather than
+      // folding its significant whitespace.
+      if (table.querySelectorAll('pre').length) continue;
       const rows = Array.from(table.querySelectorAll('tr')).filter(
         (tr) => tr.closest('table') === table
       );
@@ -1009,7 +1013,15 @@ export class Utils {
       /^\s*(?:[-*+]|\d+[.)])\s+/.test(l) ||
       /^\s*(?:[-*_]\s*){3,}$/.test(l);
     const tableAlignment = (index) => {
-      const markers = this._splitMarkdownTableRow(lines[index + 1]);
+      let markers = this._splitMarkdownTableRow(lines[index + 1]);
+      // Outer pipes are optional, so a one-column delimiter may be bare `---`.
+      if (
+        !markers.length &&
+        this._splitMarkdownTableRow(lines[index]).length === 1
+      ) {
+        const bare = String(lines[index + 1] ?? '').trim();
+        if (/^:?-+:?$/.test(bare)) markers = [bare];
+      }
       if (
         !markers.length ||
         !markers.every((marker) => /^:?-+:?$/.test(marker))
@@ -1032,6 +1044,41 @@ export class Utils {
 
       if (isBlank(line)) {
         i += 1;
+        continue;
+      }
+
+      // Tables first, like markdown-it: a confirmed header + delimiter wins
+      // over heading/list/rule syntax, so `# | Item` or a bare `---` delimiter
+      // still form a table.
+      const alignment = tableAlignment(i);
+      if (alignment) {
+        const renderRow = (cells, tag) => {
+          const html = alignment.map((align, column) => {
+            const style = align ? ` style="text-align:${align}"` : '';
+            const content = this._renderMarkdownInline(cells[column] ?? '');
+            return `<${tag}${style}>${content}</${tag}>`;
+          });
+          return `<tr>${html.join('')}</tr>`;
+        };
+        const header = renderRow(this._splitMarkdownTableRow(line), 'th');
+        const rows = [];
+        i += 2;
+        while (
+          i < lines.length &&
+          !isBlank(lines[i]) &&
+          !isBlockStart(lines[i])
+        ) {
+          // GFM allows a body row without pipes: it is a single cell and the
+          // remaining columns are padded.
+          const split = this._splitMarkdownTableRow(lines[i]);
+          const cells = split.length
+            ? split
+            : [lines[i].trim().replace(/\\\|/g, '|')];
+          rows.push(renderRow(cells, 'td'));
+          i += 1;
+        }
+        const body = rows.length ? `<tbody>${rows.join('')}</tbody>` : '';
+        out.push(`<table><thead>${header}</thead>${body}</table>`);
         continue;
       }
 
@@ -1103,38 +1150,6 @@ export class Utils {
       if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) {
         out.push(this._renderMarkdownList(lines, i, 0));
         i = this._lastListIndex;
-        continue;
-      }
-
-      const alignment = tableAlignment(i);
-      if (alignment) {
-        const renderRow = (cells, tag) => {
-          const html = alignment.map((align, column) => {
-            const style = align ? ` style="text-align:${align}"` : '';
-            const content = this._renderMarkdownInline(cells[column] ?? '');
-            return `<${tag}${style}>${content}</${tag}>`;
-          });
-          return `<tr>${html.join('')}</tr>`;
-        };
-        const header = renderRow(this._splitMarkdownTableRow(line), 'th');
-        const rows = [];
-        i += 2;
-        while (
-          i < lines.length &&
-          !isBlank(lines[i]) &&
-          !isBlockStart(lines[i])
-        ) {
-          // GFM allows a body row without pipes: it is a single cell and the
-          // remaining columns are padded.
-          const split = this._splitMarkdownTableRow(lines[i]);
-          const cells = split.length
-            ? split
-            : [lines[i].trim().replace(/\\\|/g, '|')];
-          rows.push(renderRow(cells, 'td'));
-          i += 1;
-        }
-        const body = rows.length ? `<tbody>${rows.join('')}</tbody>` : '';
-        out.push(`<table><thead>${header}</thead>${body}</table>`);
         continue;
       }
 

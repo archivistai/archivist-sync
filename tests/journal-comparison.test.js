@@ -274,6 +274,13 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
   const root = el('DIV', [table]);
   root.ownerDocument = doc;
   Utils._replaceHtmlTablesWithMarkdown(root);
+  const preTable = el('TABLE', [
+    el('TR', [el('TD', [el('PRE', [text('if ready:\n    go()')])])]),
+  ]);
+  const preRoot = el('DIV', [preTable]);
+  preRoot.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(preRoot);
+  assert.equal(preRoot.children[0], preTable);
   assert.equal(
     root.children[0].text,
     '\n\nParty loot\n\n| Item | Qty |\n| --- | ---: |\n| Lantern | 2 |\n\n'
@@ -284,5 +291,24 @@ test('table cell conversion keeps non-breaking and em spaces', () => {
   assert.equal(
     Utils._markdownTableFromCells([['Name'], ['A B'], [' x \n\t y ']]),
     '| Name |\n| --- |\n| A B |\n|  x y |'
+  );
+});
+
+test('fallback renderer matches markdown-it on bare one-column delimiters and block-like headers', () => {
+  assert.equal(
+    Utils.markdownToStoredHtml(['| Name |', '---', 'Lantern'].join('\n')),
+    '<table><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>Lantern</td></tr></tbody></table>'
+  );
+  assert.equal(
+    Utils.markdownToStoredHtml(
+      ['# | Item | Qty', '--- | --- | ---', '1 | a | 2'].join('\n')
+    ),
+    '<table><thead><tr><th>#</th><th>Item</th><th>Qty</th></tr></thead>' +
+      '<tbody><tr><td>1</td><td>a</td><td>2</td></tr></tbody></table>'
+  );
+  assert.equal(
+    Utils.markdownToStoredHtml(['Title', '---'].join('\n')).includes('<table>'),
+    false
   );
 });
