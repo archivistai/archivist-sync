@@ -8,8 +8,81 @@ globalThis.foundry = {
       HandlebarsApplicationMixin: (Base) => Base,
     },
   },
+  utils: {
+    escapeHTML: (text) =>
+      text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;'),
+  },
 };
+globalThis.window = {};
 const { SyncDialog } = await import('../scripts/dialogs/sync-dialog.js');
+const { Utils } = await import('../scripts/modules/utils.js');
+
+test('journal sync writes an Archivist table to an existing Foundry page as HTML', async (t) => {
+  let page;
+  const journal = {
+    getFlag: () => ({}),
+    pages: {
+      contents: [
+        {
+          type: 'text',
+          update: async (data) => {
+            page = data;
+          },
+        },
+      ],
+    },
+  };
+  globalThis.game = { journal: new Map([['journal', journal]]) };
+  t.after(() => delete globalThis.game);
+  const markdown = [
+    '# Inventory',
+    '',
+    '| Item | Qty |',
+    '| --- | ---: |',
+    '| **Lantern** | 2 |',
+  ].join('\n');
+  await SyncDialog.prototype._applyDiff({
+    journalId: 'journal',
+    changes: { description: { to: markdown } },
+  });
+  assert.deepEqual(page, {
+    text: {
+      content:
+        '<h1>Inventory</h1><table><thead><tr><th>Item</th><th style="text-align:right">Qty</th></tr></thead>' +
+        '<tbody><tr><td><strong>Lantern</strong></td><td style="text-align:right">2</td></tr></tbody></table>',
+      format: 1,
+    },
+  });
+});
+
+test('journal table rendering keeps escaped pipes, empty cells and adjacent blocks', () => {
+  const markdown = [
+    'Intro',
+    '| Name | Notes |',
+    '| --- | --- |',
+    '| A\\|B | `x\\|y` |',
+    '| & <note> |',
+    '## Next',
+    'A | B',
+    '--- | bad',
+    '',
+    '```',
+    '| A | B |',
+    '| --- | --- |',
+    '```',
+  ].join('\n');
+  assert.equal(
+    Utils.markdownToStoredHtml(markdown),
+    '<p>Intro</p><table><thead><tr><th>Name</th><th>Notes</th></tr></thead>' +
+      '<tbody><tr><td>A|B</td><td><code>x|y</code></td></tr>' +
+      '<tr><td>&amp; &lt;note&gt;</td><td></td></tr></tbody></table>' +
+      '<h2>Next</h2><p>A | B<br>--- | bad</p>' +
+      '<pre><code>| A | B |\n| --- | --- |</code></pre>'
+  );
+});
 
 test('journal sync ignores equivalent apostrophe encodings but detects edits and formatting', () => {
   const normalize = (html) =>

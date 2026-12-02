@@ -863,11 +863,19 @@ export class Utils {
     return restored;
   }
 
+  /** Split a pipe table row while preserving literal pipes inside cells. */
+  static _splitMarkdownTableRow(line = '') {
+    const cells = line.trim().split(/(?<!\\)\|/);
+    if (cells.length === 1) return [];
+    if (cells[0] === '') cells.shift();
+    if (cells.at(-1) === '') cells.pop();
+    return cells.map((cell) => cell.trim().replace(/\\\|/g, '|'));
+  }
+
   /**
    * Block-level markdown renderer used when no markdown-it global is present.
-   * Covers the subset Archivist emits: ATX headings, bullet/ordered lists,
-   * blockquotes, fenced code, horizontal rules and paragraphs. A
-   * paragraph-only fallback rendered these as literal '# ' and '- ' text.
+   * Supports the headings, lists, quotes, code, rules, tables and paragraphs
+   * emitted by Archivist.
    * @param {string} markdown
    * @returns {string}
    */
@@ -888,6 +896,24 @@ export class Utils {
       !!fenceOpen(l) ||
       /^\s*(?:[-*+]|\d+[.)])\s+/.test(l) ||
       /^\s*(?:[-*_]\s*){3,}$/.test(l);
+    const tableAlignment = (index) => {
+      const markers = this._splitMarkdownTableRow(lines[index + 1]);
+      if (
+        !markers.length ||
+        !markers.every((marker) => /^:?-+:?$/.test(marker))
+      ) {
+        return null;
+      }
+      if (this._splitMarkdownTableRow(lines[index]).length !== markers.length) {
+        return null;
+      }
+      return markers.map((marker) => {
+        if (marker.endsWith(':')) {
+          return marker.startsWith(':') ? 'center' : 'right';
+        }
+        return marker.startsWith(':') ? 'left' : '';
+      });
+    };
 
     while (i < lines.length) {
       const line = lines[i];
@@ -968,12 +994,41 @@ export class Utils {
         continue;
       }
 
+      const alignment = tableAlignment(i);
+      if (alignment) {
+        const renderRow = (cells, tag) => {
+          const html = alignment.map((align, column) => {
+            const style = align ? ` style="text-align:${align}"` : '';
+            const content = this._renderMarkdownInline(cells[column] ?? '');
+            return `<${tag}${style}>${content}</${tag}>`;
+          });
+          return `<tr>${html.join('')}</tr>`;
+        };
+        const header = renderRow(this._splitMarkdownTableRow(line), 'th');
+        const rows = [];
+        i += 2;
+        while (i < lines.length && !isBlockStart(lines[i])) {
+          const cells = this._splitMarkdownTableRow(lines[i]);
+          if (!cells.length) break;
+          rows.push(renderRow(cells, 'td'));
+          i += 1;
+        }
+        const body = rows.length ? `<tbody>${rows.join('')}</tbody>` : '';
+        out.push(`<table><thead>${header}</thead>${body}</table>`);
+        continue;
+      }
+
       // Paragraph: accumulate until a blank line or the start of another block.
       // If a block-start form is not handled above, still advance so a future
       // syntax cannot freeze import/sync the way unmatched ```c++ did.
       const body = [];
       const paraStart = i;
-      while (i < lines.length && !isBlank(lines[i]) && !isBlockStart(lines[i])) {
+      while (
+        i < lines.length &&
+        !isBlank(lines[i]) &&
+        !isBlockStart(lines[i]) &&
+        !tableAlignment(i)
+      ) {
         body.push(lines[i]);
         i += 1;
       }
