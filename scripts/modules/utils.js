@@ -1061,7 +1061,21 @@ export class Utils {
       !!fenceOpen(l) ||
       /^\s*(?:[-*+]|\d+[.)])\s+/.test(l) ||
       /^\s*(?:[-*_]\s*){3,}$/.test(l);
+    // Leading columns (a tab advances to the next multiple of 4). Like
+    // markdown-it, a line indented 4+ columns is code, never table syntax.
+    const indentOf = (l) => {
+      let col = 0;
+      for (const ch of String(l ?? '')) {
+        if (ch === ' ') col += 1;
+        else if (ch === '\t') col += 4 - (col % 4);
+        else break;
+      }
+      return col;
+    };
     const tableAlignment = (index) => {
+      if (indentOf(lines[index]) >= 4 || indentOf(lines[index + 1]) >= 4) {
+        return null;
+      }
       let markers = this._splitMarkdownTableRow(lines[index + 1]);
       // Outer pipes are optional, so a one-column delimiter may be bare `---`.
       if (
@@ -1115,7 +1129,8 @@ export class Utils {
         while (
           i < lines.length &&
           !isBlank(lines[i]) &&
-          !isBlockStart(lines[i])
+          !isBlockStart(lines[i]) &&
+          indentOf(lines[i]) < 4
         ) {
           // GFM allows a body row without pipes: it is a single cell and the
           // remaining columns are padded.

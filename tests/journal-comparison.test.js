@@ -418,3 +418,24 @@ test('a header made of one cell with an escaped pipe still forms a table', () =>
     '<p>Just A|B prose</p>'
   );
 });
+
+test('indented code is never promoted to a table, as in markdown-it', () => {
+  for (const pad of ['    ', '\t']) {
+    const html = Utils.markdownToStoredHtml(
+      [`${pad}| A | B |`, `${pad}| --- | --- |`, `${pad}| 1 | 2 |`].join('\n')
+    );
+    assert.equal(html.includes('<table>'), false);
+  }
+  assert.equal(
+    Utils.markdownToStoredHtml(
+      ['   | A |', '   | --- |', '   | 1 |'].join('\n')
+    ),
+    '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>'
+  );
+  const ended = Utils.markdownToStoredHtml(
+    ['| A |', '| --- |', '    | 1 |'].join('\n')
+  );
+  assert.ok(
+    ended.startsWith('<table><thead><tr><th>A</th></tr></thead></table>')
+  );
+});
