@@ -311,9 +311,33 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
 });
 
 test('table cell conversion keeps non-breaking and em spaces', () => {
+  const markdown = Utils._markdownTableFromCells([
+    ['Name'],
+    ['A\u00a0B'],
+    ['\u2003x \n\t y '],
+    ['\u00a0A\u00a0'],
+  ]);
   assert.equal(
-    Utils._markdownTableFromCells([['Name'], ['A B'], [' x \n\t y ']]),
-    '| Name |\n| --- |\n| A B |\n|  x y |'
+    markdown,
+    '| Name |\n| --- |\n| A\u00a0B |\n| &#x2003;x y |\n| &#xa0;A&#xa0; |'
+  );
+  // Full round trip: edge spaces survive the renderer's cell trimming.
+  assert.equal(
+    Utils.markdownToStoredHtml(markdown),
+    '<table><thead><tr><th>Name</th></tr></thead><tbody>' +
+      '<tr><td>A\u00a0B</td></tr><tr><td>&#x2003;x y</td></tr>' +
+      '<tr><td>&#xa0;A&#xa0;</td></tr></tbody></table>'
+  );
+});
+
+test('a separator-only row renders as empty cells, not a literal pipe', () => {
+  assert.deepEqual(Utils._splitMarkdownTableRow(' | '), ['']);
+  assert.equal(
+    Utils.markdownToStoredHtml(
+      ['A | B', '--- | ---', ' | ', 'x | y'].join('\n')
+    ),
+    '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody>' +
+      '<tr><td></td><td></td></tr><tr><td>x</td><td>y</td></tr></tbody></table>'
   );
 });
 

@@ -571,8 +571,14 @@ export class Utils {
   static _markdownTableFromCells(rows, alignments = []) {
     const width = Math.max(0, ...rows.map((row) => row.length));
     if (!width) return '';
+    // Markdown renderers trim every Unicode space at a cell's edges, so a
+    // leading/trailing non-breaking or em space is written as a character
+    // reference to survive the round trip.
+    const ref = (m) =>
+      Array.from(m, (ch) => `&#x${ch.codePointAt(0).toString(16)};`).join('');
     const cell = (value) =>
       this._foldHtmlWhitespace(value)
+        .replace(/^\s+|\s+$/g, ref)
         .replace(/\\/g, '\\\\')
         .replace(/\|/g, '\\|');
     const line = (row) =>
@@ -1003,6 +1009,9 @@ export class Utils {
     if (cells.length === 1) return [];
     if (cells[0] === '') cells.shift();
     if (cells.at(-1) === '') cells.pop();
+    // A separator-only row (` | ` with outer pipes omitted) is one empty
+    // cell, not a row without separators.
+    if (!cells.length) return [''];
     return cells.map((cell) => cell.trim().replace(/\\\|/g, '|'));
   }
 
