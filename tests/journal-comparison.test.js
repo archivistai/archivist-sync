@@ -319,6 +319,21 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
   spanRoot.ownerDocument = doc;
   Utils._replaceHtmlTablesWithMarkdown(spanRoot);
   assert.equal(spanRoot.children[0], spanTable);
+
+  // Nested tables stay as text: no generated pipes leak into the outer cell.
+  const innerTable = el('TABLE', [
+    el('TR', [el('TH', [text('Name')]), el('TH', [text('Qty')])]),
+    el('TR', [el('TD', [text('Lantern')]), el('TD', [text('2')])]),
+  ]);
+  const outerTable = el('TABLE', [
+    el('TR', [el('TH', [text('Loot')])]),
+    el('TR', [el('TD', [innerTable])]),
+  ]);
+  const nestRoot = el('DIV', [outerTable]);
+  nestRoot.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(nestRoot);
+  assert.equal(nestRoot.children[0], outerTable);
+  assert.equal(outerTable.children[1].children[0].children[0], innerTable);
   assert.equal(
     root.children[0].text,
     '\n\nParty loot\n\n| Item | Qty |\n| --- | ---: |\n| Lantern | 2 |\n\n'

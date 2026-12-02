@@ -608,8 +608,18 @@ export class Utils {
 
   static _replaceHtmlTablesWithMarkdown(root) {
     const tables = Array.from(root?.querySelectorAll?.('table') ?? []);
-    // Innermost first so nested tables are flattened into their parent cell.
-    for (const table of tables.reverse()) {
+    // A nested table cannot live in a pipe-table cell, and converting the
+    // inner one first would leak its Markdown syntax into the outer cell.
+    // Leave any table that holds or sits inside another as plain text.
+    const nested = new Set();
+    for (const table of tables) {
+      const inner = Array.from(table.querySelectorAll('table'));
+      if (!inner.length) continue;
+      nested.add(table);
+      inner.forEach((t) => nested.add(t));
+    }
+    for (const table of tables) {
+      if (nested.has(table)) continue;
       // A pipe-table cell cannot hold line breaks, so a table with
       // preformatted content is left to plain text extraction rather than
       // folding its significant whitespace.
