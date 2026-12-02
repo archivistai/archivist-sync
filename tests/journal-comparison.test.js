@@ -403,3 +403,18 @@ test('table cells keep backslashes in literal backticks and before pipes', () =>
       '<tr><td><code>C:\\Temp</code></td></tr><tr><td>x\\|y</td></tr></tbody></table>'
   );
 });
+
+test('a header made of one cell with an escaped pipe still forms a table', () => {
+  const table =
+    '<table><thead><tr><th>Name|Alias</th></tr></thead>' +
+    '<tbody><tr><td>Lantern</td></tr></tbody></table>';
+  assert.equal(
+    Utils.markdownToStoredHtml('Name\\|Alias\n| --- |\nLantern'),
+    table
+  );
+  assert.equal(Utils.markdownToStoredHtml('Name\\|Alias\n---\nLantern'), table);
+  assert.equal(
+    Utils.markdownToStoredHtml('Just A\\|B prose'),
+    '<p>Just A|B prose</p>'
+  );
+});

@@ -1026,7 +1026,9 @@ export class Utils {
       slashes = 0;
     }
     cells.push(text.slice(start));
-    if (cells.length === 1) return [];
+    // Like markdown-it, any `|` (escaped ones included) makes the line a row
+    // candidate; `Name\|Alias` is a single cell. Pipe-less text is not a row.
+    if (cells.length === 1 && !text.includes('|')) return [];
     if (cells[0] === '') cells.shift();
     if (cells.at(-1) === '') cells.pop();
     // A separator-only row (` | ` with outer pipes omitted) is one empty
