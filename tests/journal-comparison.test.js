@@ -167,3 +167,51 @@ test('journal sync keeps leading stylesheet elements', () => {
     normalize('<p>x</p>')
   );
 });
+
+test('table rows split on pipes after an even run of backslashes', () => {
+  assert.deepEqual(Utils._splitMarkdownTableRow('| C:\\\\| 5 |'), [
+    'C:\\\\',
+    '5',
+  ]);
+  assert.deepEqual(Utils._splitMarkdownTableRow('| A\\|B | 2 |'), ['A|B', '2']);
+  assert.deepEqual(Utils._splitMarkdownTableRow('| a\\\\\\|b | 3 |'), [
+    'a\\\\|b',
+    '3',
+  ]);
+  assert.equal(
+    Utils.markdownToStoredHtml(
+      ['| Path | Qty |', '| --- | --- |', '| C:\\\\| 5 |'].join('\n')
+    ),
+    '<table><thead><tr><th>Path</th><th>Qty</th></tr></thead>' +
+      '<tbody><tr><td>C:\\</td><td>5</td></tr></tbody></table>'
+  );
+});
+
+test('HTML table cells convert back to a Markdown table that renders the same cells', () => {
+  const markdown = Utils._markdownTableFromCells(
+    [
+      ['Item', 'Qty'],
+      ['Lantern', '2'],
+      ['C:\\', 'a|b'],
+      ['multi\n  line', ''],
+    ],
+    ['', 'right']
+  );
+  assert.equal(
+    markdown,
+    [
+      '| Item | Qty |',
+      '| --- | ---: |',
+      '| Lantern | 2 |',
+      '| C:\\\\ | a\\|b |',
+      '| multi line |  |',
+    ].join('\n')
+  );
+  assert.equal(
+    Utils.markdownToStoredHtml(markdown),
+    '<table><thead><tr><th>Item</th><th style="text-align:right">Qty</th></tr></thead><tbody>' +
+      '<tr><td>Lantern</td><td style="text-align:right">2</td></tr>' +
+      '<tr><td>C:\\</td><td style="text-align:right">a|b</td></tr>' +
+      '<tr><td>multi line</td><td style="text-align:right"></td></tr></tbody></table>'
+  );
+});

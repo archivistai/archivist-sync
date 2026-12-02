@@ -534,12 +534,84 @@ export class Utils {
         .replace(/<\/(h1|h2|h3|h4|h5|h6)\s*>/gi, '\n\n');
       const tmp = document.createElement('div');
       tmp.innerHTML = pre;
+      this._replaceHtmlTablesWithMarkdown(tmp);
       let text = tmp.textContent || tmp.innerText || '';
       // Normalize multiple blank lines to at most two to create paragraphs
       text = text.replace(/\n{3,}/g, '\n\n');
       return text.trim();
     } catch (_) {
       return s;
+    }
+  }
+
+  /**
+   * Build a GFM pipe table from plain-text cells. Cell whitespace is collapsed
+   * and backslashes/pipes are escaped so the Markdown renderer splits the row
+   * back into the same cells.
+   * @param {string[][]} rows first row is the header
+   * @param {string[]} [alignments] 'left' | 'center' | 'right' | ''
+   * @returns {string}
+   */
+  static _markdownTableFromCells(rows, alignments = []) {
+    const width = Math.max(0, ...rows.map((row) => row.length));
+    if (!width) return '';
+    const cell = (value) =>
+      String(value ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/\\/g, '\\\\')
+        .replace(/\|/g, '\\|');
+    const line = (row) =>
+      '| ' +
+      Array.from({ length: width }, (_v, i) => cell(row[i])).join(' | ') +
+      ' |';
+    const marker = (i) => {
+      const align = alignments[i];
+      if (align === 'center') return ':---:';
+      if (align === 'right') return '---:';
+      if (align === 'left') return ':---';
+      return '---';
+    };
+    const separator =
+      '| ' +
+      Array.from({ length: width }, (_v, i) => marker(i)).join(' | ') +
+      ' |';
+    return [line(rows[0]), separator, ...rows.slice(1).map(line)].join('\n');
+  }
+
+  /**
+   * Replace each <table> under `root` with a Markdown pipe table text node so
+   * textContent-based HTML-to-Markdown conversion keeps rows and cells.
+   * @param {Element} root
+   */
+  static _replaceHtmlTablesWithMarkdown(root) {
+    const tables = Array.from(root?.querySelectorAll?.('table') ?? []);
+    // Innermost first so nested tables are flattened into their parent cell.
+    for (const table of tables.reverse()) {
+      const rows = Array.from(table.querySelectorAll('tr')).filter(
+        (tr) => tr.closest('table') === table
+      );
+      const cellRows = rows.map((tr) =>
+        Array.from(tr.children).filter((c) => /^(TD|TH)$/i.test(c.tagName))
+      );
+      const nonEmpty = cellRows.filter((cells) => cells.length);
+      if (!nonEmpty.length) {
+        table.replaceWith(root.ownerDocument.createTextNode('\n\n'));
+        continue;
+      }
+      const alignments = nonEmpty[0].map((c) => {
+        const align = (c.getAttribute('align') || c.style?.textAlign || '')
+          .trim()
+          .toLowerCase();
+        return ['left', 'center', 'right'].includes(align) ? align : '';
+      });
+      const markdown = this._markdownTableFromCells(
+        nonEmpty.map((cells) => cells.map((c) => c.textContent || '')),
+        alignments
+      );
+      table.replaceWith(
+        root.ownerDocument.createTextNode('\n\n' + markdown + '\n\n')
+      );
     }
   }
 
@@ -865,7 +937,25 @@ export class Utils {
 
   /** Split a pipe table row while preserving literal pipes inside cells. */
   static _splitMarkdownTableRow(line = '') {
-    const cells = line.trim().split(/(?<!\\)\|/);
+    // A pipe is a separator only when preceded by an even run of backslashes,
+    // so `C:\\|` ends a cell while `A\|B` keeps a literal pipe.
+    const text = String(line ?? '').trim();
+    const cells = [];
+    let start = 0;
+    let slashes = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (ch === '\\') {
+        slashes += 1;
+        continue;
+      }
+      if (ch === '|' && slashes % 2 === 0) {
+        cells.push(text.slice(start, i));
+        start = i + 1;
+      }
+      slashes = 0;
+    }
+    cells.push(text.slice(start));
     if (cells.length === 1) return [];
     if (cells[0] === '') cells.shift();
     if (cells.at(-1) === '') cells.pop();
