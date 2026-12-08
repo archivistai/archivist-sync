@@ -565,23 +565,8 @@ export class Utils {
     const s = String(value ?? '');
     if (!s) return '';
     try {
-      // Mark explicit breaks for common block elements before stripping tags.
-      // A marker (not a plain newline) lets table conversion tell an
-      // editor-made break apart from collapsible source whitespace.
       const br = this._HTML_BREAK;
-      let pre = s
-        .replace(/\r\n/g, '\n')
-        .replace(/<br\b[^>]*>\n?/gi, br)
-        // Opening block tags break too, so `<td>First<p>Second</p></td>` is
-        // seen as two lines; extra breaks collapse below.
-        .replace(
-          /<(?:p|div|section|article|header|footer|aside|h[1-6])\b[^>]*>/gi,
-          br
-        )
-        .replace(/<\/p\s*>/gi, br + br)
-        .replace(/<\/(div|section|article|header|footer|aside)\s*>/gi, br + br)
-        .replace(/<li\b[^>]*>/gi, br + '• ')
-        .replace(/<\/(h1|h2|h3|h4|h5|h6)\s*>/gi, br + br);
+      const pre = this._markHtmlBreaks(s);
       const tmp = document.createElement('div');
       tmp.innerHTML = pre;
       this._replaceHtmlTablesWithMarkdown(tmp);
@@ -650,6 +635,33 @@ export class Utils {
       Array.from({ length: width }, (_v, i) => marker(i)).join(' | ') +
       ' |';
     return [line(rows[0]), separator, ...rows.slice(1).map(line)].join('\n');
+  }
+
+  /**
+   * Mark explicit breaks for common block elements before stripping tags. A
+   * marker (not a plain newline) lets table conversion tell an editor-made
+   * break apart from collapsible source whitespace. Opening tags are matched
+   * quote-aware, so `<p title="a > b">` is consumed whole instead of leaving
+   * `b">` behind as text.
+   * @param {string} html
+   * @returns {string}
+   */
+  static _markHtmlBreaks(html) {
+    const br = this._HTML_BREAK;
+    const attrs = `(?:[^>"']|"[^"]*"|'[^']*')*`;
+    const open = (names) => new RegExp(`<(?:${names})\\b${attrs}>`, 'gi');
+    return (
+      String(html ?? '')
+        .replace(/\r\n/g, '\n')
+        .replace(new RegExp(`<br\\b${attrs}>\\n?`, 'gi'), br)
+        // Opening block tags break too, so `<td>First<p>Second</p></td>` is
+        // seen as two lines; extra breaks collapse later.
+        .replace(open('p|div|section|article|header|footer|aside|h[1-6]'), br)
+        .replace(/<\/p\s*>/gi, br + br)
+        .replace(/<\/(div|section|article|header|footer|aside)\s*>/gi, br + br)
+        .replace(open('li'), br + '• ')
+        .replace(/<\/(h1|h2|h3|h4|h5|h6)\s*>/gi, br + br)
+    );
   }
 
   /** Private-use marker for an explicit break during HTML-to-Markdown. */

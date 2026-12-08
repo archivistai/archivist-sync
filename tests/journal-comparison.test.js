@@ -555,3 +555,20 @@ test('HTML detection treats a pipe table after an inline tag as Markdown', () =>
   );
   assert.equal(Utils.isHtmlToConvert('plain & simple'), false);
 });
+
+test('break marking consumes opening tags whose quoted attributes contain >', () => {
+  const br = Utils._HTML_BREAK;
+  assert.equal(
+    Utils._markHtmlBreaks('<p title="a > b">Text</p>'),
+    `${br}Text${br}${br}`
+  );
+  assert.equal(
+    Utils._markHtmlBreaks(`<li data-x='1 > 0'>One<br class="a>b">Two`),
+    `${br}• One${br}Two`
+  );
+  // Inline tags are left for the DOM parser.
+  assert.equal(
+    Utils._markHtmlBreaks('<span title="x > y">a</span>'),
+    '<span title="x > y">a</span>'
+  );
+});
