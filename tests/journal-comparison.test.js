@@ -572,3 +572,50 @@ test('break marking consumes opening tags whose quoted attributes contain >', ()
     '<span title="x > y">a</span>'
   );
 });
+
+test('list item text stays on its bullet when wrapped in a paragraph', () => {
+  const br = Utils._HTML_BREAK;
+  assert.equal(
+    Utils._markHtmlBreaks(
+      '<ul><li><p>One</p></li><li>\n  <p>Two</p></li></ul>'
+    ),
+    `<ul>${br}• One${br}${br}</li>${br}• Two${br}${br}</li></ul>`
+  );
+  // A nested item still starts on its own line.
+  assert.equal(
+    Utils._markHtmlBreaks('<li><ul><li>x</li></ul></li>'),
+    `${br}• <ul>${br}• x</li></ul></li>`
+  );
+});
+
+test('a ragged HTML table past the padding budget stays as text', () => {
+  const doc = { createTextNode: (text) => ({ text }) };
+  const cell = (tag) => ({
+    tagName: tag,
+    children: [],
+    style: {},
+    textContent: 'v',
+    getAttribute: () => null,
+  });
+  const rows = [
+    { cells: Array.from({ length: 500 }, () => cell('TH')) },
+    ...Array.from({ length: 140 }, () => ({ cells: [cell('TD')] })),
+  ];
+  const table = {
+    tagName: 'TABLE',
+    children: [],
+    querySelectorAll: (sel) =>
+      sel === 'tr'
+        ? rows.map((r) => ({
+            children: r.cells,
+            closest: (tag) => (tag === 'table' ? table : null),
+          }))
+        : [],
+    replaceWith() {
+      throw new Error('ragged table should not be replaced');
+    },
+  };
+  const root = { ownerDocument: doc, querySelectorAll: () => [table] };
+  // 140 rows x 499 padded cells = 69,860 > 0x10000.
+  Utils._replaceHtmlTablesWithMarkdown(root);
+});

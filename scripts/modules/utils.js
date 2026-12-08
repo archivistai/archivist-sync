@@ -648,6 +648,7 @@ export class Utils {
    */
   static _markHtmlBreaks(html) {
     const br = this._HTML_BREAK;
+    const li = '\uE003';
     const attrs = `(?:[^>"']|"[^"]*"|'[^']*')*`;
     const open = (names) => new RegExp(`<(?:${names})\\b${attrs}>`, 'gi');
     return (
@@ -659,8 +660,12 @@ export class Utils {
         .replace(open('p|div|section|article|header|footer|aside|h[1-6]'), br)
         .replace(/<\/p\s*>/gi, br + br)
         .replace(/<\/(div|section|article|header|footer|aside)\s*>/gi, br + br)
-        .replace(open('li'), br + '• ')
+        .replace(open('li'), br + li)
         .replace(/<\/(h1|h2|h3|h4|h5|h6)\s*>/gi, br + br)
+        // A list item's text stays on its bullet even when wrapped in <p>:
+        // drop the breaks and source whitespace right after the marker, but
+        // keep the break before a nested item so it starts its own line.
+        .replace(new RegExp(`${li}(?:[ \\t\\n\\f]|${br}(?!${li}))*`, 'g'), '• ')
     );
   }
 
@@ -712,6 +717,15 @@ export class Utils {
           return value != null && value.trim() !== '' && Number(value) !== 1;
         });
       if (nonEmpty.some((cells) => cells.some(spans))) continue;
+      // Every row is padded to the widest one. Past the same 0x10000-cell
+      // budget the renderers use, a ragged table would balloon the payload,
+      // so keep it as text instead.
+      const width = Math.max(...nonEmpty.map((cells) => cells.length));
+      const padding = nonEmpty.reduce(
+        (sum, cells) => sum + (width - cells.length),
+        0
+      );
+      if (padding > 0x10000) continue;
       const doc = root.ownerDocument;
       // Keep the caption as a paragraph above the table so its text is not
       // lost when the table element is replaced.
