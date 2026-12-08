@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Journal tables keep their rows and columns when imported or updated from
-  Archivist in Foundry.
+- Journal tables keep their rows and columns in both sync directions: when
+  imported or updated from Archivist in Foundry, and when a Foundry journal
+  is saved back to Archivist.
 
 ## [2.1.0] - 2026-11-15
 

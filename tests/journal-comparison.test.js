@@ -168,22 +168,21 @@ test('journal sync keeps leading stylesheet elements', () => {
   );
 });
 
-test('table rows split on pipes after an even run of backslashes', () => {
-  assert.deepEqual(Utils._splitMarkdownTableRow('| C:\\\\| 5 |'), [
-    'C:\\\\',
-    '5',
-  ]);
+test('table rows split like markdown-it: a pipe after a backslash is literal', () => {
+  assert.deepEqual(Utils._splitMarkdownTableRow('| C:\\\\| 5 |'), ['C:\\| 5']);
   assert.deepEqual(Utils._splitMarkdownTableRow('| A\\|B | 2 |'), ['A|B', '2']);
   assert.deepEqual(Utils._splitMarkdownTableRow('| a\\\\\\|b | 3 |'), [
     'a\\\\|b',
     '3',
   ]);
+  assert.deepEqual(Utils._splitMarkdownTableRow('only A'), ['only A']);
+  // Same output markdown-it 14.1.0 and GitHub produce for this row.
   assert.equal(
     Utils.markdownToStoredHtml(
-      ['| Path | Qty |', '| --- | --- |', '| C:\\\\| 5 |'].join('\n')
+      ['| A | B |', '| --- | --- |', '| C:\\\\| 5 |'].join('\n')
     ),
-    '<table><thead><tr><th>Path</th><th>Qty</th></tr></thead>' +
-      '<tbody><tr><td>C:\\</td><td>5</td></tr></tbody></table>'
+    '<table><thead><tr><th>A</th><th>B</th></tr></thead>' +
+      '<tbody><tr><td>C:| 5</td><td></td></tr></tbody></table>'
   );
 });
 
@@ -334,6 +333,30 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
   Utils._replaceHtmlTablesWithMarkdown(nestRoot);
   assert.equal(nestRoot.children[0], outerTable);
   assert.equal(outerTable.children[1].children[0].children[0], innerTable);
+
+  // rowspan="0" spans to the section end, so it also keeps the table as text.
+  const zeroSpan = el('TABLE', [
+    el('TR', [el('TH', [text('A')]), el('TH', [text('B')])]),
+    el('TR', [el('TD', [text('L')], { rowspan: '0' }), el('TD', [text('2')])]),
+  ]);
+  const zeroRoot = el('DIV', [zeroSpan]);
+  zeroRoot.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(zeroRoot);
+  assert.equal(zeroRoot.children[0], zeroSpan);
+
+  // A <tfoot> written before <tbody> still renders after the body rows.
+  const footTable = el('TABLE', [
+    el('THEAD', [el('TR', [el('TH', [text('Item')])])]),
+    el('TFOOT', [el('TR', [el('TD', [text('Total')])])]),
+    el('TBODY', [el('TR', [el('TD', [text('Lantern')])])]),
+  ]);
+  const footRoot = el('DIV', [footTable]);
+  footRoot.ownerDocument = doc;
+  Utils._replaceHtmlTablesWithMarkdown(footRoot);
+  assert.equal(
+    footRoot.children[0].text,
+    '\n\n| Item |\n| --- |\n| Lantern |\n| Total |\n\n'
+  );
   assert.equal(
     root.children[0].text,
     '\n\nParty loot\n\n| Item | Qty |\n| --- | ---: |\n| Lantern | 2 |\n\n'
@@ -361,7 +384,7 @@ test('table cell conversion keeps non-breaking and em spaces', () => {
 });
 
 test('a separator-only row renders as empty cells, not a literal pipe', () => {
-  assert.deepEqual(Utils._splitMarkdownTableRow(' | '), ['']);
+  assert.deepEqual(Utils._splitMarkdownTableRow(' | '), []);
   assert.equal(
     Utils.markdownToStoredHtml(
       ['A | B', '--- | ---', ' | ', 'x | y'].join('\n')
@@ -458,4 +481,77 @@ test('a backslash before a trailing non-breaking space stays literal', () => {
     '<table><thead><tr><th>Name</th></tr></thead>' +
       '<tbody><tr><td>a\\&#xa0;</td></tr></tbody></table>'
   );
+});
+
+test('a lone pipe header is zero columns, so it never forms a table', () => {
+  assert.equal(
+    Utils.markdownToStoredHtml(['|', '---', 'x'].join('\n')).includes(
+      '<table>'
+    ),
+    false
+  );
+});
+
+test('an over-wide body row cannot reset the padding cap', () => {
+  const header = '|' + ' h |'.repeat(500);
+  const delimiter = '|' + ' --- |'.repeat(500);
+  const wide = '|' + ' w |'.repeat(5000);
+  const body = Array.from({ length: 200 }, () => 'x').join('\n');
+  const html = Utils.markdownToStoredHtml(
+    [header, delimiter, wide, body].join('\n')
+  );
+  // The wide row adds no credit: still 131 padded rows after it.
+  assert.equal(html.match(/<tr>/g).length, 1 + 1 + 131);
+});
+
+test('journal save payloads keep table Markdown through the API normalizer', async (t) => {
+  const { ArchivistApiService } = await import(
+    '../scripts/services/archivist-api.js'
+  );
+  const api = new ArchivistApiService();
+  // Cells as the first HTML-to-Markdown pass extracts them from Foundry HTML.
+  const markdown = Utils._markdownTableFromCells([
+    ['Name', 'Notes'],
+    [' Indented', 'A|B'],
+    ['x<y', 'y>z'],
+  ]);
+  const reparse = t.mock.method(Utils, 'toMarkdownIfHtml', () => {
+    throw new Error('Markdown was parsed as HTML a second time');
+  });
+  const payload = api._normalizePayload({ id: 'j1', content: markdown });
+  assert.equal(reparse.mock.callCount(), 0);
+  assert.equal(payload.content, markdown);
+  assert.equal(
+    Utils.markdownToStoredHtml(payload.content),
+    '<table><thead><tr><th>Name</th><th>Notes</th></tr></thead><tbody>' +
+      '<tr><td>&#xa0;Indented</td><td>A|B</td></tr>' +
+      '<tr><td>x&lt;y</td><td>y&gt;z</td></tr></tbody></table>'
+  );
+  reparse.mock.restore();
+
+  // Raw Foundry HTML from callers that do not convert is still converted.
+  const convert = t.mock.method(Utils, 'toMarkdownIfHtml', () => 'converted');
+  assert.equal(
+    api._normalizePayload({ content: '<p>Lantern</p>' }).content,
+    'converted'
+  );
+  assert.equal(
+    api._normalizePayload({ description: 'Note<br>two' }).description,
+    'converted'
+  );
+  assert.equal(convert.mock.callCount(), 2);
+});
+
+test('HTML detection treats a pipe table after an inline tag as Markdown', () => {
+  const md = ['<strong>Loot</strong>', '', '| A |', '| --- |', '| 1 |'].join(
+    '\n'
+  );
+  assert.equal(Utils.looksLikeStoredHtml(md), false);
+  assert.equal(Utils.isHtmlToConvert(md), false);
+  assert.equal(Utils.isHtmlToConvert(['Loot <b>x</b>', md].join('\n')), false);
+  assert.equal(
+    Utils.isHtmlToConvert('<table><tr><td>a</td></tr></table>'),
+    true
+  );
+  assert.equal(Utils.isHtmlToConvert('plain & simple'), false);
 });

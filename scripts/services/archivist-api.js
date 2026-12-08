@@ -22,6 +22,15 @@ export class ArchivistApiService {
    */
   _sanitizeText(value) {
     try {
+      // The single HTML-to-Markdown boundary for payloads: text a caller
+      // already converted is not parsed again, so its character references
+      // and escaped table pipes reach Archivist unchanged.
+      if (!Utils.isHtmlToConvert(value)) {
+        return String(value ?? '')
+          .replace(/\r\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+      }
       return Utils.toMarkdownIfHtml?.(value) ?? '';
     } catch (_) {
       return String(value ?? '');
