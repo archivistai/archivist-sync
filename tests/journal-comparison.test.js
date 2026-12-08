@@ -656,3 +656,23 @@ test('table captions keep explicit line breaks', () => {
     `\n\nNorth${br}Wing\n\n| Room |\n| --- |\n| Hall |\n\n`
   );
 });
+
+test('Markdown-format pages are sent as-is, not reparsed as HTML', (t) => {
+  const markdown = Utils._markdownTableFromCells([
+    ['Name', 'Notes'],
+    [' Indented', 'x<y'],
+    ['A|B', 'y>z'],
+  ]);
+  const page = { type: 'text', text: { format: 2, markdown } };
+  const reparse = t.mock.method(Utils, 'toMarkdownIfHtml', () => {
+    throw new Error('Markdown page was parsed as HTML');
+  });
+  assert.equal(Utils.toMarkdownForPage(page), markdown);
+  assert.equal(reparse.mock.callCount(), 0);
+  reparse.mock.restore();
+  // HTML pages still go through the converter.
+  const convert = t.mock.method(Utils, 'toMarkdownIfHtml', () => 'converted');
+  const htmlPage = { type: 'text', text: { format: 1, content: '<p>x</p>' } };
+  assert.equal(Utils.toMarkdownForPage(htmlPage), 'converted');
+  assert.equal(convert.mock.callCount(), 1);
+});

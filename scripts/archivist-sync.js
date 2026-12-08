@@ -999,7 +999,7 @@ function installRealtimeSyncListeners() {
     const image = rawImg.startsWith('https://') ? rawImg : undefined;
     return {
       name,
-      description: Utils.toMarkdownIfHtml?.(cleaned) || cleaned,
+      description: Utils.toMarkdownForPage(page, cleaned) || cleaned,
       ...(image ? { image } : {}),
       campaign_id: worldId,
     };
@@ -1013,7 +1013,7 @@ function installRealtimeSyncListeners() {
     const image = rawImg.startsWith('https://') ? rawImg : undefined;
     return {
       name,
-      description: Utils.toMarkdownIfHtml?.(cleaned) || cleaned,
+      description: Utils.toMarkdownForPage(page, cleaned) || cleaned,
       ...(image ? { image } : {}),
       campaign_id: worldId,
     };
@@ -1227,7 +1227,7 @@ function installRealtimeSyncListeners() {
         const html = Utils.extractPageHtml(page);
         await archivistApi.updateSession(apiKey, meta.id, {
           title,
-          summary: Utils.toMarkdownIfHtml?.(html) || html,
+          summary: Utils.toMarkdownForPage(page, html) || html,
         });
         return;
       }
@@ -1238,7 +1238,9 @@ function installRealtimeSyncListeners() {
       if (!sheetType || !flags.archivistId) return;
 
       const html = Utils.extractPageHtml(page);
-      const payload = { description: Utils.toMarkdownIfHtml?.(html) || html };
+      const payload = {
+        description: Utils.toMarkdownForPage(page, html) || html,
+      };
 
       if (
         sheetType === 'pc' ||
@@ -1281,7 +1283,7 @@ function installRealtimeSyncListeners() {
         res = await archivistApi.updateJournal(apiKey, {
           id: flags.archivistId,
           title: parent?.name || page.name,
-          content: Utils.toMarkdownIfHtml?.(html) || html,
+          content: payload.description,
         });
         return;
       }

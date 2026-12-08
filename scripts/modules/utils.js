@@ -1957,6 +1957,24 @@ export class Utils {
     }
     return '';
   }
+  /**
+   * Convert a page's extracted text to Markdown for Archivist. A Markdown
+   * page (`text.format === 2`) already holds Markdown from `extractPageHtml`,
+   * so it is returned as-is: parsing it as HTML would decode character
+   * references (`&#xa0;`) and read `x<y | y>z` across table cells as a tag.
+   * @param {object} page
+   * @param {string} [text] text taken from the page (default: extracted)
+   * @returns {string}
+   */
+  static toMarkdownForPage(page, text = this.extractPageHtml(page)) {
+    const value = String(text ?? '');
+    const isMarkdown =
+      page?.type === 'text' &&
+      Number(page?.text?.format ?? 0) === 2 &&
+      typeof page?.text?.markdown === 'string';
+    if (!isMarkdown) return this.toMarkdownIfHtml(value);
+    return value.replace(/\r\n/g, '\n').trim();
+  }
 
   /**
    * Validate API key format
