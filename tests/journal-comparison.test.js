@@ -619,3 +619,40 @@ test('a ragged HTML table past the padding budget stays as text', () => {
   // 140 rows x 499 padded cells = 69,860 > 0x10000.
   Utils._replaceHtmlTablesWithMarkdown(root);
 });
+
+test('table captions keep explicit line breaks', () => {
+  const br = Utils._HTML_BREAK;
+  const doc = { createTextNode: (text) => ({ text }) };
+  const node = (tagName, children = [], text) => ({
+    tagName,
+    children,
+    style: {},
+    getAttribute: () => null,
+    textContent: text ?? children.map((c) => c.textContent).join(''),
+  });
+  const th = node('TH', [], 'Room');
+  const td = node('TD', [], 'Hall');
+  const caption = node('CAPTION', [], `${br}  North${br}Wing ${br}${br}`);
+  const trs = [node('TR', [th]), node('TR', [td])];
+  let replaced;
+  const table = {
+    tagName: 'TABLE',
+    children: [caption, ...trs],
+    querySelectorAll: (sel) =>
+      sel === 'tr'
+        ? trs.map((tr) => ({
+            ...tr,
+            closest: (tag) => (tag === 'table' ? table : null),
+          }))
+        : [],
+    replaceWith: (n) => (replaced = n),
+  };
+  Utils._replaceHtmlTablesWithMarkdown({
+    ownerDocument: doc,
+    querySelectorAll: () => [table],
+  });
+  assert.equal(
+    replaced.text,
+    `\n\nNorth${br}Wing\n\n| Room |\n| --- |\n| Hall |\n\n`
+  );
+});

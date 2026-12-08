@@ -731,13 +731,18 @@ export class Utils {
       // lost when the table element is replaced.
       const caption = Array.from(table.children)
         .filter((c) => /^CAPTION$/i.test(c.tagName))
-        .map((c) =>
-          this._foldHtmlWhitespace(
-            String(c.textContent || '').replaceAll(this._HTML_BREAK, ' ')
-          )
-        )
+        .map((c) => {
+          // Fold source whitespace per line but keep explicit breaks
+          // (`<br>`, paragraphs) as markers; they become newlines later.
+          const lines = String(c.textContent || '')
+            .split(this._HTML_BREAK)
+            .map((line) => this._foldHtmlWhitespace(line));
+          while (lines.length && !lines[0]) lines.shift();
+          while (lines.length && !lines.at(-1)) lines.pop();
+          return lines.join(this._HTML_BREAK);
+        })
         .filter(Boolean)
-        .join(' ');
+        .join(this._HTML_BREAK);
       const lead = caption ? '\n\n' + caption : '';
       if (!nonEmpty.length) {
         // No cells to tabulate: keep whatever text the table held, caption
