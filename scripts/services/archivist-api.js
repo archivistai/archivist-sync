@@ -18,14 +18,20 @@ export class ArchivistApiService {
   /**
    * Sanitize a text field to Markdown (convert HTML if needed).
    * @param {any} value
+   * @param {{ markdown?: boolean }} [opts] markdown: the caller already
+   *   converted this text (see `Utils.markMarkdownPayload`)
    * @returns {string}
    */
-  _sanitizeText(value) {
+  _sanitizeText(value, opts = {}) {
     try {
       // The single HTML-to-Markdown boundary for payloads: text a caller
       // already converted is not parsed again, so its character references
-      // and escaped table pipes reach Archivist unchanged.
-      if (!Utils.isHtmlToConvert(value)) {
+      // and escaped table pipes reach Archivist unchanged. Active content
+      // (`<script>`, `<iframe>`, ...) is still stripped either way.
+      const convert = opts.markdown
+        ? Utils.isActiveHtml(value)
+        : Utils.isHtmlToConvert(value);
+      if (!convert) {
         return String(value ?? '')
           .replace(/\r\n/g, '\n')
           .replace(/\n{3,}/g, '\n\n')
@@ -67,17 +73,20 @@ export class ArchivistApiService {
    */
   _normalizePayload(payload, opts = {}) {
     const p = payload ? { ...payload } : {};
+    // Set by Utils.markMarkdownPayload; a symbol key, so never serialized.
+    const text = { markdown: p[Utils.MARKDOWN_PAYLOAD] === true };
+    delete p[Utils.MARKDOWN_PAYLOAD];
     if ('description' in p) {
-      p.description = this._sanitizeText(p.description);
+      p.description = this._sanitizeText(p.description, text);
       if (opts.stripImageFromDescription) {
         p.description = this._stripLeadingImage(p.description);
       }
     }
     if ('summary' in p) {
-      p.summary = this._sanitizeText(p.summary);
+      p.summary = this._sanitizeText(p.summary, text);
     }
     if ('content' in p) {
-      p.content = this._sanitizeText(p.content);
+      p.content = this._sanitizeText(p.content, text);
     }
     if ('title' in p && typeof p.title === 'string') {
       p.title = String(p.title);

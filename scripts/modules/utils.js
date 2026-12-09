@@ -522,38 +522,74 @@ export class Utils {
    * second time decodes the character references and escaped pipes it wrote
    * (`&#xa0;`, `A\|B`) and can read `x<y | y>z` across two cells as a tag.
    * - No HTML tag at all: Markdown or plain text, leave it alone.
+   * - Active content (`<script>`, `<iframe>`, `<svg>`, ...): always convert,
+   *   so it is stripped rather than passed through.
    * - Stored Foundry HTML (`looksLikeStoredHtml`): convert it.
-   * - Otherwise convert, unless a pipe-table delimiter row marks it as
-   *   Markdown (e.g. a table this module serialized, or one after a leading
-   *   `<strong>` label).
+   * - Otherwise convert, unless a pipe-table delimiter row outside any HTML
+   *   element marks it as Markdown (e.g. a table this module serialized, or
+   *   one after a leading `<strong>` label). A `| --- |` line inside `<pre>`
+   *   or a cell is HTML content and does not count.
+   * Callers that already produced Markdown should mark the payload with
+   * `markMarkdownPayload` instead of relying on this check.
    * @param {string} text
    * @returns {boolean}
    */
   static isHtmlToConvert(text) {
     const raw = String(text ?? '');
+    if (this.isActiveHtml(raw)) return true;
     const tag =
-      /<\/?(?:p|div|span|br|hr|h[1-6]|ul|ol|li|dl|dt|dd|pre|code|blockquote|b|i|u|s|strong|em|del|ins|mark|small|sub|sup|a|img|figure|figcaption|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|section|article|header|footer|main|aside|nav|details|summary|font|center)\b[^>]*>|<!--/i;
+      /<\/?(?:p|div|span|br|hr|h[1-6]|ul|ol|li|dl|dt|dd|pre|code|blockquote|b|i|u|s|strong|em|del|ins|mark|small|sub|sup|a|img|figure|figcaption|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|section|article|header|footer|main|aside|nav|details|summary|font|center)(?=[\s/>])[^>]*>|<!--/i;
     if (!tag.test(raw)) return false;
     if (this.looksLikeStoredHtml(raw)) return true;
-    return !this._hasMarkdownTableDelimiter(raw);
+    return !this._hasMarkdownTableDelimiter(this._textOutsideHtmlElements(raw));
+  }
+
+  /**
+   * True when the text holds a tag for active or embedded content, which is
+   * never sent to Archivist as written.
+   * @param {string} text
+   * @returns {boolean}
+   */
+  static isActiveHtml(text) {
+    return /<(?:script|style|iframe|frame|frameset|object|embed|applet|svg|math|template|noscript|link|meta|base|form|input|button|textarea|select)(?=[\s/>])/i.test(
+      String(text ?? '')
+    );
+  }
+
+  /** Marks a payload whose text fields already hold Markdown. */
+  static MARKDOWN_PAYLOAD = Symbol.for('archivist-sync.markdownPayload');
+
+  /**
+   * Mark a payload whose description/summary/content were already converted
+   * to Markdown, so the API layer does not guess and parse them again. The
+   * marker is a symbol key, so it is never serialized into the request body.
+   * @template T
+   * @param {T} payload
+   * @returns {T}
+   */
+  static markMarkdownPayload(payload) {
+    if (payload && typeof payload === 'object') {
+      payload[this.MARKDOWN_PAYLOAD] = true;
+    }
+    return payload;
   }
 
   /**
    * True when some line is a pipe-table delimiter row by markdown-it's rule:
-   * only `|`, `-`, `:` and spaces, at least one `|` and one `-`, indented
-   * fewer than four columns.
+   * only `|`, `-`, `:` and spaces, at least one `-`, indented fewer than four
+   * columns, and either a `|` of its own or a header line with one above it
+   * (a one-column table may use a bare `:--`).
    * @param {string} text
    * @returns {boolean}
    */
   static _hasMarkdownTableDelimiter(text) {
-    return String(text ?? '')
-      .split(/\r?\n/)
-      .some(
-        (line) =>
-          /^ {0,3}[-:|][-:| \t]*$/.test(line) &&
-          line.includes('|') &&
-          line.includes('-')
-      );
+    const lines = String(text ?? '').split(/\r?\n/);
+    return lines.some(
+      (line, i) =>
+        /^ {0,3}[-:|][-:| \t]*$/.test(line) &&
+        line.includes('-') &&
+        (line.includes('|') || (i > 0 && lines[i - 1].includes('|')))
+    );
   }
 
   /**
@@ -608,17 +644,25 @@ export class Utils {
     // reference to survive the round trip.
     const ref = (m) =>
       Array.from(m, (ch) => `&#x${ch.codePointAt(0).toString(16)};`).join('');
-    const cell = (value) =>
-      this._foldHtmlWhitespace(value)
+    const cell = (value) => {
+      const text = this._foldHtmlWhitespace(value)
         .replace(/^\s+/, ref)
         // A backslash run before the trailing reference would escape its `&`,
         // so it is doubled to stay literal.
-        .replace(/(\\*)(\s+)$/, (_m, bs, sp) => bs + bs + ref(sp))
-        // Escape only what the row syntax needs: a pipe, plus any backslash
-        // run right before it. Other backslashes stay as written, like the
-        // rest of this plain-text conversion, so `C:\Temp` in backticks is
-        // not doubled.
-        .replace(/(\\*)\|/g, (_m, bs) => bs + bs + '\\|');
+        .replace(/(\\*)(\s+)$/, (_m, bs, sp) => bs + bs + ref(sp));
+      const spans = this._markdownCodeSpans(text);
+      const inCode = (at) =>
+        spans.some((span) => at >= span.openEnd && at < span.closeIdx);
+      // Escape only what the row syntax needs: a pipe, plus any backslash
+      // run right before it. Other backslashes stay as written, like the
+      // rest of this plain-text conversion, so `C:\Temp` in backticks is
+      // not doubled. The row splitter drops the one backslash before each
+      // pipe; inside a code span the rest stay literal, so the run is kept
+      // as written there instead of doubled.
+      return text.replace(/(\\*)\|/g, (_m, bs, at) =>
+        inCode(at) ? bs + '\\|' : bs + bs + '\\|'
+      );
+    };
     const line = (row) =>
       '| ' +
       Array.from({ length: width }, (_v, i) => cell(row[i])).join(' | ') +
@@ -650,11 +694,12 @@ export class Utils {
     const br = this._HTML_BREAK;
     const li = '\uE003';
     const attrs = `(?:[^>"']|"[^"]*"|'[^']*')*`;
-    const open = (names) => new RegExp(`<(?:${names})\\b${attrs}>`, 'gi');
+    const open = (names) =>
+      new RegExp(`<(?:${names})(?=[\\s/>])${attrs}>`, 'gi');
     return (
       String(html ?? '')
         .replace(/\r\n/g, '\n')
-        .replace(new RegExp(`<br\\b${attrs}>\\n?`, 'gi'), br)
+        .replace(new RegExp(`<br(?=[\\s/>])${attrs}>\\n?`, 'gi'), br)
         // Opening block tags break too, so `<td>First<p>Second</p></td>` is
         // seen as two lines; extra breaks collapse later.
         .replace(open('p|div|section|article|header|footer|aside|h[1-6]'), br)
@@ -991,9 +1036,14 @@ export class Utils {
       .replace(/(?<!\w)[*_](?=\S)(.+?)(?<=\S)[*_](?!\w)/g, '<em>$1</em>');
   }
 
-  /** Replace code spans whose opening and closing backtick runs match. */
-  static _replaceMarkdownCodeSpans(str, park) {
-    let out = '';
+  /**
+   * Find code spans whose opening and closing backtick runs match, as the
+   * fallback renderer reads them.
+   * @param {string} str
+   * @returns {{openIdx:number, openEnd:number, closeIdx:number, closeEnd:number}[]}
+   */
+  static _markdownCodeSpans(str) {
+    const spans = [];
     let i = 0;
     while (i < str.length) {
       let openIdx = str.indexOf('`', i);
@@ -1005,11 +1055,7 @@ export class Utils {
         if (slashes % 2 === 0) break;
         openIdx = str.indexOf('`', openIdx + 1);
       }
-      if (openIdx === -1) {
-        out += str.slice(i);
-        break;
-      }
-      out += str.slice(i, openIdx);
+      if (openIdx === -1) break;
       let openEnd = openIdx;
       while (str[openEnd] === '`') openEnd += 1;
       const delimiterLength = openEnd - openIdx;
@@ -1031,18 +1077,29 @@ export class Utils {
       }
 
       if (closeIdx === -1) {
-        out += str.slice(openIdx, openEnd);
         i = openEnd;
         continue;
       }
-      out += park(
-        '<code>' +
-          foundry.utils.escapeHTML(str.slice(openEnd, closeIdx)) +
-          '</code>'
-      );
+      spans.push({ openIdx, openEnd, closeIdx, closeEnd });
       i = closeEnd;
     }
-    return out;
+    return spans;
+  }
+
+  /** Replace code spans whose opening and closing backtick runs match. */
+  static _replaceMarkdownCodeSpans(str, park) {
+    let out = '';
+    let i = 0;
+    for (const span of this._markdownCodeSpans(str)) {
+      out += str.slice(i, span.openIdx);
+      out += park(
+        '<code>' +
+          foundry.utils.escapeHTML(str.slice(span.openEnd, span.closeIdx)) +
+          '</code>'
+      );
+      i = span.closeEnd;
+    }
+    return out + str.slice(i);
   }
 
   /**
@@ -1486,7 +1543,7 @@ export class Utils {
     // A pipe table is Markdown too, even after a leading inline tag.
     if (this._hasMarkdownTableDelimiter(outsideHtmlElements)) return false;
     const startsWithHtmlTag =
-      /^\s*<\/?(?:p|div|span|br|hr|h[1-6]|ul|ol|li|pre|code|blockquote|strong|em|a|img|table|thead|tbody|tr|td|th|section|article|header|footer|main|aside|figure|figcaption)\b/i.test(
+      /^\s*<\/?(?:p|div|span|br|hr|h[1-6]|ul|ol|li|pre|code|blockquote|strong|em|a|img|table|thead|tbody|tr|td|th|section|article|header|footer|main|aside|figure|figcaption)(?=[\s/>])/i.test(
         withoutAutolinks
       );
     // Complete HTML elements (including pre/code contents) were removed before

@@ -676,3 +676,103 @@ test('Markdown-format pages are sent as-is, not reparsed as HTML', (t) => {
   assert.equal(Utils.toMarkdownForPage(htmlPage), 'converted');
   assert.equal(convert.mock.callCount(), 1);
 });
+
+test('pipes inside code spans keep their backslash run as written', () => {
+  const markdown = Utils._markdownTableFromCells([
+    ['Code', 'Text'],
+    ['`x\\|y`', 'a\\|b'],
+    ['`p|q`', '`open|half'],
+  ]);
+  assert.equal(
+    markdown,
+    [
+      '| Code | Text |',
+      '| --- | --- |',
+      '| `x\\\\|y` | a\\\\\\|b |',
+      '| `p\\|q` | `open\\|half |',
+    ].join('\n')
+  );
+  assert.equal(
+    Utils.markdownToStoredHtml(markdown),
+    '<table><thead><tr><th>Code</th><th>Text</th></tr></thead><tbody>' +
+      '<tr><td><code>x\\|y</code></td><td>a\\|b</td></tr>' +
+      '<tr><td><code>p|q</code></td><td>`open|half</td></tr></tbody></table>'
+  );
+});
+
+test('HTML tag matching stops at real tag boundaries, not hyphenated names', () => {
+  const br = Utils._HTML_BREAK;
+  assert.equal(
+    Utils._markHtmlBreaks('<p-card>a</p-card><br-tag>b<li-item>c'),
+    '<p-card>a</p-card><br-tag>b<li-item>c'
+  );
+  assert.equal(Utils._markHtmlBreaks('a<br/>b<p>c'), `a${br}b${br}c`);
+  assert.equal(Utils.isHtmlToConvert('<p-card>Loot</p-card>'), false);
+  assert.equal(Utils.looksLikeStoredHtml('<p-card>Loot</p-card>'), false);
+  assert.equal(Utils.isHtmlToConvert('<p>Loot</p>'), true);
+});
+
+test('a bare one-column alignment delimiter after inline HTML is Markdown', () => {
+  const md = '<strong>Loot</strong>\n\n| Item |\n:--\n| Lantern |';
+  assert.equal(Utils.looksLikeStoredHtml(md), false);
+  assert.equal(Utils.isHtmlToConvert(md), false);
+  assert.equal(
+    Utils.markdownToStoredHtml(md).includes(
+      '<th style="text-align:left">Item</th>'
+    ),
+    true
+  );
+  // Without a header row holding a pipe, `:--` is just text.
+  assert.equal(Utils._hasMarkdownTableDelimiter('Item\n:--'), false);
+});
+
+test('a delimiter row inside an HTML element does not hide raw HTML', () => {
+  assert.equal(
+    Utils.isHtmlToConvert('<b>Notes</b><pre>\n| --- |\n</pre>'),
+    true
+  );
+  assert.equal(
+    Utils.isHtmlToConvert(
+      '<details><table><tr><td>\n| --- |\n</td></tr></table></details>'
+    ),
+    true
+  );
+  for (const html of [
+    '<script>alert(1)</script>',
+    'Map <iframe src="x"></iframe>',
+    '<svg onload="x"></svg>\n| A |\n| --- |',
+  ]) {
+    assert.equal(Utils.isHtmlToConvert(html), true, html);
+  }
+});
+
+test('payloads marked as Markdown are not parsed as HTML again', async (t) => {
+  const { ArchivistApiService } = await import(
+    '../scripts/services/archivist-api.js'
+  );
+  const api = new ArchivistApiService();
+  const reparse = t.mock.method(Utils, 'toMarkdownIfHtml', () => {
+    throw new Error('Markdown was parsed as HTML a second time');
+  });
+  // A literal `<p>` typed before a table, and Markdown with an inline span:
+  // both fool the HTML heuristic, so the caller marks them instead.
+  const content = 'Use <p> tags\n\n| A |\n| --- |\n| &#xa0;x |';
+  const description = 'Hello <span>there</span> &amp; `<p>`';
+  const payload = api._normalizePayload(
+    Utils.markMarkdownPayload({ id: 'j1', content, description })
+  );
+  assert.equal(reparse.mock.callCount(), 0);
+  assert.deepEqual(payload, { id: 'j1', content, description });
+  assert.equal(JSON.stringify(payload).includes('markdownPayload'), false);
+  reparse.mock.restore();
+
+  // Active content is still stripped from a marked payload.
+  const strip = t.mock.method(Utils, 'toMarkdownIfHtml', () => 'stripped');
+  assert.equal(
+    api._normalizePayload(
+      Utils.markMarkdownPayload({ content: 'x <script>y</script>' })
+    ).content,
+    'stripped'
+  );
+  assert.equal(strip.mock.callCount(), 1);
+});
