@@ -644,12 +644,28 @@ export class Utils {
     // reference to survive the round trip.
     const ref = (m) =>
       Array.from(m, (ch) => `&#x${ch.codePointAt(0).toString(16)};`).join('');
+    // Length of the backslash run ending right before `end`.
+    const backslashesBefore = (text, end) => {
+      let start = end;
+      while (start > 0 && text[start - 1] === '\\') start -= 1;
+      return end - start;
+    };
     const cell = (value) => {
-      const text = this._foldHtmlWhitespace(value)
-        .replace(/^\s+/, ref)
-        // A backslash run before the trailing reference would escape its `&`,
-        // so it is doubled to stay literal.
-        .replace(/(\\*)(\s+)$/, (_m, bs, sp) => bs + bs + ref(sp));
+      let text = this._foldHtmlWhitespace(value).replace(/^\s+/, ref);
+      // Trailing whitespace and the backslashes before it are found by
+      // walking back from the end, not by an unanchored regex, so a long
+      // backslash run cannot make this quadratic. A backslash run before the
+      // trailing reference would escape its `&`, so it is doubled to stay
+      // literal.
+      let end = text.length;
+      while (end > 0 && /\s/.test(text[end - 1])) end -= 1;
+      if (end < text.length) {
+        const run = backslashesBefore(text, end);
+        text =
+          text.slice(0, end) +
+          text.slice(end - run, end) +
+          ref(text.slice(end));
+      }
       // Spans are ordered and pipe offsets only grow, so one cursor walks
       // both lists once.
       const spans = this._markdownCodeSpans(text);
@@ -663,10 +679,19 @@ export class Utils {
       // rest of this plain-text conversion, so `C:\Temp` in backticks is
       // not doubled. The row splitter drops the one backslash before each
       // pipe; inside a code span the rest stay literal, so the run is kept
-      // as written there instead of doubled.
-      return text.replace(/(\\*)\|/g, (_m, bs, at) =>
-        inCode(at) ? bs + '\\|' : bs + bs + '\\|'
-      );
+      // as written there instead of doubled. Each piece between pipes is
+      // read once, so this stays linear.
+      const pieces = text.split('|');
+      let out = pieces[0];
+      let at = pieces[0].length;
+      for (let i = 1; i < pieces.length; i += 1) {
+        const previous = pieces[i - 1];
+        const run = backslashesBefore(previous, previous.length);
+        if (!inCode(at - run)) out += previous.slice(previous.length - run);
+        out += '\\|' + pieces[i];
+        at += 1 + pieces[i].length;
+      }
+      return out;
     };
     const line = (row) =>
       '| ' +

@@ -836,3 +836,18 @@ test('code span lookup stays linear for many spans and pipes', () => {
     { openIdx: 6, openEnd: 8, closeIdx: 9, closeEnd: 11 },
   ]);
 });
+
+test('long backslash and space runs serialize in linear time', () => {
+  const run = '\\'.repeat(32000);
+  for (const [cellText, expected] of [
+    [`a${run}z`, `a${run}z`],
+    [`a${' '.repeat(32000)}z`, `a${' '.repeat(32000)}z`],
+    [`${run} `, `${run}${run}&#xa0;`],
+    [`x${run}|y`, `x${run}${run}\\|y`],
+  ]) {
+    const started = performance.now();
+    const markdown = Utils._markdownTableFromCells([['H'], [cellText]]);
+    assert.ok(performance.now() - started < 200);
+    assert.equal(markdown.split('\n')[2], `| ${expected} |`);
+  }
+});
