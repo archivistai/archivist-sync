@@ -650,9 +650,14 @@ export class Utils {
         // A backslash run before the trailing reference would escape its `&`,
         // so it is doubled to stay literal.
         .replace(/(\\*)(\s+)$/, (_m, bs, sp) => bs + bs + ref(sp));
+      // Spans are ordered and pipe offsets only grow, so one cursor walks
+      // both lists once.
       const spans = this._markdownCodeSpans(text);
-      const inCode = (at) =>
-        spans.some((span) => at >= span.openEnd && at < span.closeIdx);
+      let k = 0;
+      const inCode = (at) => {
+        while (k < spans.length && spans[k].closeIdx <= at) k += 1;
+        return k < spans.length && at >= spans[k].openEnd;
+      };
       // Escape only what the row syntax needs: a pipe, plus any backslash
       // run right before it. Other backslashes stay as written, like the
       // rest of this plain-text conversion, so `C:\Temp` in backticks is
@@ -693,20 +698,30 @@ export class Utils {
   static _markHtmlBreaks(html) {
     const br = this._HTML_BREAK;
     const li = '\uE003';
-    const attrs = `(?:[^>"']|"[^"]*"|'[^']*')*`;
-    const open = (names) =>
-      new RegExp(`<(?:${names})(?=[\\s/>])${attrs}>`, 'gi');
+    const block = /^(?:p|div|section|article|header|footer|aside|h[1-6])$/;
+    // One pass over whole tags (and comments), so a `<p` inside another
+    // tag's quoted attribute is consumed with that tag, never matched alone.
+    const tag =
+      /<!--[\s\S]*?-->|<(\/?)([a-z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>(\n?)/gi;
     return (
       String(html ?? '')
         .replace(/\r\n/g, '\n')
-        .replace(new RegExp(`<br(?=[\\s/>])${attrs}>\\n?`, 'gi'), br)
-        // Opening block tags break too, so `<td>First<p>Second</p></td>` is
-        // seen as two lines; extra breaks collapse later.
-        .replace(open('p|div|section|article|header|footer|aside|h[1-6]'), br)
-        .replace(/<\/p\s*>/gi, br + br)
-        .replace(/<\/(div|section|article|header|footer|aside)\s*>/gi, br + br)
-        .replace(open('li'), br + li)
-        .replace(/<\/(h1|h2|h3|h4|h5|h6)\s*>/gi, br + br)
+        .replace(tag, (match, slash, rawName, rest, newline) => {
+          if (!rawName) return match;
+          const name = rawName.toLowerCase();
+          // A name must end at a tag boundary: `<p-card>` is not `<p>`.
+          if (rest && !/^[\s/]/.test(rest)) return match;
+          const tail = newline || '';
+          if (slash) {
+            return block.test(name) ? br + br + tail : match;
+          }
+          if (name === 'br') return br;
+          // Opening block tags break too, so `<td>First<p>Second</p></td>` is
+          // seen as two lines; extra breaks collapse later.
+          if (block.test(name)) return br + tail;
+          if (name === 'li') return br + li + tail;
+          return match;
+        })
         // A list item's text stays on its bullet even when wrapped in <p>:
         // drop the breaks and source whitespace right after the marker, but
         // keep the break before a nested item so it starts its own line.
@@ -1043,45 +1058,48 @@ export class Utils {
    * @returns {{openIdx:number, openEnd:number, closeIdx:number, closeEnd:number}[]}
    */
   static _markdownCodeSpans(str) {
+    // Collect every backtick run once, then pair each opener with the next
+    // run of the same length through a per-length cursor, so the scan stays
+    // linear however many runs are unmatched.
+    const runs = [];
+    for (const match of String(str).matchAll(/`+/g)) {
+      let slashes = 0;
+      for (let j = match.index - 1; j >= 0 && str[j] === '\\'; j -= 1) {
+        slashes += 1;
+      }
+      runs.push({
+        start: match.index,
+        end: match.index + match[0].length,
+        escaped: slashes % 2 === 1,
+      });
+    }
+    const byLength = new Map();
+    runs.forEach((run, index) => {
+      const length = run.end - run.start;
+      if (!byLength.has(length)) byLength.set(length, { list: [], next: 0 });
+      byLength.get(length).list.push(index);
+    });
     const spans = [];
-    let i = 0;
-    while (i < str.length) {
-      let openIdx = str.indexOf('`', i);
-      while (openIdx !== -1) {
-        let slashes = 0;
-        for (let j = openIdx - 1; j >= 0 && str[j] === '\\'; j -= 1) {
-          slashes += 1;
-        }
-        if (slashes % 2 === 0) break;
-        openIdx = str.indexOf('`', openIdx + 1);
+    for (let r = 0; r < runs.length; r += 1) {
+      const run = runs[r];
+      // An escaped first backtick is literal; the rest of the run may open.
+      const openIdx = run.start + (run.escaped ? 1 : 0);
+      const length = run.end - openIdx;
+      if (!length) continue;
+      const same = byLength.get(length);
+      if (!same) continue;
+      while (same.next < same.list.length && same.list[same.next] <= r) {
+        same.next += 1;
       }
-      if (openIdx === -1) break;
-      let openEnd = openIdx;
-      while (str[openEnd] === '`') openEnd += 1;
-      const delimiterLength = openEnd - openIdx;
-
-      let searchIdx = openEnd;
-      let closeIdx = -1;
-      let closeEnd = -1;
-      while (searchIdx < str.length) {
-        const candidate = str.indexOf('`', searchIdx);
-        if (candidate === -1) break;
-        let candidateEnd = candidate;
-        while (str[candidateEnd] === '`') candidateEnd += 1;
-        if (candidateEnd - candidate === delimiterLength) {
-          closeIdx = candidate;
-          closeEnd = candidateEnd;
-          break;
-        }
-        searchIdx = candidateEnd;
-      }
-
-      if (closeIdx === -1) {
-        i = openEnd;
-        continue;
-      }
-      spans.push({ openIdx, openEnd, closeIdx, closeEnd });
-      i = closeEnd;
+      if (same.next === same.list.length) continue;
+      const close = same.list[same.next];
+      spans.push({
+        openIdx,
+        openEnd: run.end,
+        closeIdx: runs[close].start,
+        closeEnd: runs[close].end,
+      });
+      r = close;
     }
     return spans;
   }

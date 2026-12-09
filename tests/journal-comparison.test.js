@@ -814,3 +814,25 @@ test('API payload builders mark their converted descriptions', () => {
     ]);
   }
 });
+
+test('break marking never starts a tag inside another tag attribute', () => {
+  const html = '<a title="Use <p tags">First</a><a title="a > b">Second</a>';
+  assert.equal(Utils._markHtmlBreaks(html), html);
+  const br = Utils._HTML_BREAK;
+  assert.equal(
+    Utils._markHtmlBreaks('<!-- <p> --><img alt="<br>">x<p>y'),
+    `<!-- <p> --><img alt="<br>">x${br}y`
+  );
+});
+
+test('code span lookup stays linear for many spans and pipes', () => {
+  const cell = '`a`|'.repeat(40000);
+  const started = performance.now();
+  const markdown = Utils._markdownTableFromCells([['H'], [cell]]);
+  assert.ok(performance.now() - started < 1000);
+  assert.equal(markdown.split('\n')[2], `| ${'`a`\\|'.repeat(40000)} |`);
+  assert.deepEqual(Utils._markdownCodeSpans('\\``a` ``b`` `c'), [
+    { openIdx: 2, openEnd: 3, closeIdx: 4, closeEnd: 5 },
+    { openIdx: 6, openEnd: 8, closeIdx: 9, closeEnd: 11 },
+  ]);
+});
