@@ -608,14 +608,14 @@ export class Utils {
     if (!s) return '';
     try {
       const br = this._HTML_BREAK;
-      const pre = this._markHtmlBreaks(s);
+      const pre = this._markHtmlBreaks(this._escapeHtmlMarkers(s));
       const tmp = document.createElement('div');
       tmp.innerHTML = pre;
       this._replaceHtmlTablesWithMarkdown(tmp);
       let text = (tmp.textContent || tmp.innerText || '').replaceAll(br, '\n');
       // Normalize multiple blank lines to at most two to create paragraphs
       text = text.replace(/\n{3,}/g, '\n\n');
-      return text.trim();
+      return this._restoreHtmlMarkers(text.trim());
     } catch (_) {
       return s;
     }
@@ -855,6 +855,37 @@ export class Utils {
 
   /** Private-use marker for an explicit break during HTML-to-Markdown. */
   static _HTML_BREAK = '\uE002';
+
+  /**
+   * The break (U+E002) and list (U+E003) markers are private-use
+   * characters, which icon fonts also use, so source text holding them, as
+   * characters or numeric references that the HTML parser would decode,
+   * is escaped first: each becomes U+E004 plus a letter, and U+E004 itself
+   * is escaped too. `_restoreHtmlMarkers` turns them back after conversion.
+   * @param {string} html
+   * @returns {string}
+   */
+  static _escapeHtmlMarkers(html) {
+    return String(html ?? '').replace(
+      /[\uE002-\uE004]|&#(?:[xX]0*[eE]00([2-4])(?![\da-fA-F])|0*5734([6-8])(?!\d));?/g,
+      (match, hex, dec) => {
+        const code =
+          match.length === 1
+            ? match.charCodeAt(0) - 0xe000
+            : hex
+              ? Number(hex)
+              : Number(dec) - 4;
+        return '\uE004' + 'abc'[code - 2];
+      }
+    );
+  }
+
+  /** Undo `_escapeHtmlMarkers` on converted text. */
+  static _restoreHtmlMarkers(text) {
+    return String(text ?? '').replace(/\uE004([abc])/g, (_m, letter) =>
+      String.fromCharCode(0xe002 + 'abc'.indexOf(letter))
+    );
+  }
 
   /**
    * An element's child elements, walked through sibling links. Copying the

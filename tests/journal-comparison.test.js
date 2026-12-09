@@ -927,3 +927,45 @@ test('table cell edges are trimmed without rescanning inner whitespace', () => {
   assert.ok(performance.now() - started < 500);
   assert.equal(replaced, '\n\n| H |\n| --- |\n| a z |\n\n');
 });
+
+test('source characters that match the internal markers are kept', (t) => {
+  // The marker step is pure string work; check escape and restore directly,
+  // and that a marked break is still told apart from a literal marker.
+  const br = Utils._HTML_BREAK;
+  for (const source of [
+    'AB',
+    'AB',
+    'AaB',
+    'x &#xE002; &#XE003 &#57348; &#xe0021; &#573460;',
+  ]) {
+    const escaped = Utils._escapeHtmlMarkers(source);
+    assert.equal(/[]/.test(escaped), false, source);
+    assert.equal(/&#(?:x0*e00[2-4]\b|0*5734[6-8]\b)/i.test(escaped), false);
+    const marked = Utils._markHtmlBreaks(escaped + '<br>');
+    assert.equal(marked.endsWith(br), true);
+  }
+  assert.equal(
+    Utils._restoreHtmlMarkers(Utils._escapeHtmlMarkers('ABa')),
+    'ABa'
+  );
+  assert.equal(
+    Utils._escapeHtmlMarkers('&#xE002; &#57347 &#xe0021;'),
+    'a b &#xe0021;'
+  );
+  // End to end through a minimal DOM whose parser keeps text as written.
+  globalThis.document = {
+    createElement: () => {
+      const el = {
+        querySelectorAll: () => [],
+        set innerHTML(html) {
+          el.textContent = html.replace(/<[^>]*>/g, '');
+        },
+      };
+      return el;
+    },
+  };
+  t.after(() => delete globalThis.document);
+  assert.equal(Utils.toMarkdownIfHtml('<p>AB</p>'), 'AB');
+  assert.equal(Utils.toMarkdownIfHtml('<p>AB</p>'), 'AB');
+  assert.equal(Utils.toMarkdownIfHtml('A<br>B'), 'A\nB');
+});
