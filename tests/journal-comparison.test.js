@@ -234,6 +234,9 @@ test('HTML table conversion keeps the caption as a paragraph above the table', (
       tagName,
       children,
       parent: null,
+      get parentElement() {
+        return this.parent;
+      },
       style: {},
       getAttribute: (name) => attrs[name] ?? null,
       get textContent() {
@@ -890,4 +893,37 @@ test('the tag scanner reads tags like the regex it replaces', () => {
     Utils._scanHtmlTags('<a->', { wordBoundary: true })[0].name,
     'a'
   );
+});
+
+test('table cell edges are trimmed without rescanning inner whitespace', () => {
+  const br = Utils._HTML_BREAK;
+  const doc = { createTextNode: (text) => ({ text }) };
+  const cell = (text) => ({
+    tagName: 'TD',
+    children: [],
+    style: {},
+    textContent: text,
+    getAttribute: () => null,
+  });
+  let replaced;
+  const rows = [[cell(`${br} H \n`)], [cell(`a${' '.repeat(64000)}z${br}\t`)]];
+  const table = {
+    tagName: 'TABLE',
+    children: [],
+    querySelectorAll: (sel) =>
+      sel === 'tr'
+        ? rows.map((cells) => ({
+            children: cells,
+            closest: (tag) => (tag === 'table' ? table : null),
+          }))
+        : [],
+    replaceWith: (node) => (replaced = node.text),
+  };
+  const started = performance.now();
+  Utils._replaceHtmlTablesWithMarkdown({
+    ownerDocument: doc,
+    querySelectorAll: () => [table],
+  });
+  assert.ok(performance.now() - started < 500);
+  assert.equal(replaced, '\n\n| H |\n| --- |\n| a z |\n\n');
 });

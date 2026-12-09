@@ -857,6 +857,21 @@ export class Utils {
   static _HTML_BREAK = '\uE002';
 
   /**
+   * An element's child elements, walked through sibling links. Copying the
+   * live `children` collection index by index is quadratic in some DOMs.
+   * @param {Element} el
+   * @returns {Element[]}
+   */
+  static _elementChildren(el) {
+    if (!el || !('firstElementChild' in el)) {
+      return Array.from(el?.children ?? []);
+    }
+    const out = [];
+    for (let c = el.firstElementChild; c; c = c.nextElementSibling) out.push(c);
+    return out;
+  }
+
+  /**
    * Replace each <table> under `root` with a Markdown pipe table text node so
    * textContent-based HTML-to-Markdown conversion keeps rows and cells.
    * @param {Element} root
@@ -866,12 +881,15 @@ export class Utils {
     // A nested table cannot live in a pipe-table cell, and converting the
     // inner one first would leak its Markdown syntax into the outer cell.
     // Leave any table that holds or sits inside another as plain text.
+    // Each table is paired with its nearest enclosing table, so deep
+    // nesting costs one short walk per table, not a search of every table
+    // inside it. Marking both sides marks every table in a chain.
     const nested = new Set();
     for (const table of tables) {
-      const inner = Array.from(table.querySelectorAll('table'));
-      if (!inner.length) continue;
+      const outer = table.parentElement?.closest?.('table');
+      if (!outer) continue;
       nested.add(table);
-      inner.forEach((t) => nested.add(t));
+      nested.add(outer);
     }
     for (const table of tables) {
       if (nested.has(table)) continue;
@@ -880,16 +898,19 @@ export class Utils {
       // folding its significant whitespace.
       if (table.querySelectorAll('pre').length) continue;
       // Rows in display order: <thead>, body rows, then <tfoot> wherever it
-      // appears in the source.
-      const section = (tr) =>
-        tr.closest('thead') ? 0 : tr.closest('tfoot') ? 2 : 1;
+      // appears in the source. The HTML parser always puts a row directly
+      // in its section, so its parent says which one without walking up.
+      const section = (tr) => {
+        const parent = String(tr.parentElement?.tagName || '').toUpperCase();
+        return parent === 'THEAD' ? 0 : parent === 'TFOOT' ? 2 : 1;
+      };
       const rows = Array.from(table.querySelectorAll('tr'))
         .filter((tr) => tr.closest('table') === table)
         .map((tr, index) => ({ tr, index, rank: section(tr) }))
         .sort((a, b) => a.rank - b.rank || a.index - b.index)
         .map(({ tr }) => tr);
       const cellRows = rows.map((tr) =>
-        Array.from(tr.children).filter((c) => /^(TD|TH)$/i.test(c.tagName))
+        this._elementChildren(tr).filter((c) => /^(TD|TH)$/i.test(c.tagName))
       );
       const nonEmpty = cellRows.filter((cells) => cells.length);
       // Merged cells have no pipe-table form; enumerating them per row would
@@ -913,7 +934,7 @@ export class Utils {
       const doc = root.ownerDocument;
       // Keep the caption as a paragraph above the table so its text is not
       // lost when the table element is replaced.
-      const caption = Array.from(table.children)
+      const caption = this._elementChildren(table)
         .filter((c) => /^CAPTION$/i.test(c.tagName))
         .map((c) => {
           // Fold source whitespace per line but keep explicit breaks
@@ -948,12 +969,24 @@ export class Utils {
       // text in) are dropped; a break inside a cell cannot be written in a
       // pipe row, so such a table is left to plain text extraction.
       const br = this._HTML_BREAK;
-      const edge = new RegExp(
-        `^[ \\t\\n\\r\\f${br}]+|[ \\t\\n\\r\\f${br}]+$`,
-        'g'
-      );
+      // Edges are found by walking in from each end, not with `[…]+$`,
+      // which would retry a long inner whitespace run from every position.
+      const isEdge = (ch) =>
+        ch === ' ' ||
+        ch === '\t' ||
+        ch === '\n' ||
+        ch === '\r' ||
+        ch === '\f' ||
+        ch === br;
+      const trimEdges = (text) => {
+        let start = 0;
+        let end = text.length;
+        while (start < end && isEdge(text[start])) start += 1;
+        while (end > start && isEdge(text[end - 1])) end -= 1;
+        return text.slice(start, end);
+      };
       const texts = nonEmpty.map((cells) =>
-        cells.map((c) => String(c.textContent || '').replace(edge, ''))
+        cells.map((c) => trimEdges(String(c.textContent || '')))
       );
       if (texts.some((row) => row.some((t) => t.includes(br)))) continue;
       const markdown = this._markdownTableFromCells(texts, alignments);
