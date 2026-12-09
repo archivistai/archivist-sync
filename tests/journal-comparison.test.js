@@ -851,3 +851,43 @@ test('long backslash and space runs serialize in linear time', () => {
     assert.equal(markdown.split('\n')[2], `| ${expected} |`);
   }
 });
+
+test('unterminated tags and long caption breaks convert in linear time', () => {
+  for (const html of [
+    '<' + 'a'.repeat(64000),
+    '<a '.repeat(20000),
+    '<a "'.repeat(16000),
+    '<!--'.repeat(16000),
+    '<a>'.repeat(10000) + '</b>'.repeat(10000),
+    '<table><caption>' +
+      '<br>'.repeat(32000) +
+      'Cap</caption><tr><td>a</td></tr></table>',
+  ]) {
+    const started = performance.now();
+    Utils._markHtmlBreaks(html);
+    Utils._textOutsideHtmlElements(html);
+    Utils.isHtmlToConvert(html);
+    assert.ok(performance.now() - started < 500, html.slice(0, 20));
+  }
+});
+
+test('the tag scanner reads tags like the regex it replaces', () => {
+  const html =
+    '<a title="x>y" href=\'<p>\'>t</a><!-- <p> --><br/>\n<p:x a=<b>><a-> <!-- open';
+  const tokens = Utils._scanHtmlTags(html).map((t) =>
+    t.comment ? '!' : `${t.slash ? '/' : ''}${t.name}|${t.rest}`
+  );
+  assert.deepEqual(tokens, [
+    `a| title="x>y" href='<p>'`,
+    '/a|',
+    '!',
+    'br|/',
+    'p|:x a=<b',
+    'a-|',
+  ]);
+  // With `\b` placement, trailing hyphens are attribute text.
+  assert.equal(
+    Utils._scanHtmlTags('<a->', { wordBoundary: true })[0].name,
+    'a'
+  );
+});

@@ -537,9 +537,15 @@ export class Utils {
   static isHtmlToConvert(text) {
     const raw = String(text ?? '');
     if (this.isActiveHtml(raw)) return true;
-    const tag =
-      /<\/?(?:p|div|span|br|hr|h[1-6]|ul|ol|li|dl|dt|dd|pre|code|blockquote|b|i|u|s|strong|em|del|ins|mark|small|sub|sup|a|img|figure|figcaption|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|section|article|header|footer|main|aside|nav|details|summary|font|center)(?=[\s/>])[^>]*>|<!--/i;
-    if (!tag.test(raw)) return false;
+    // A tag counts when some `>` follows its name. Testing the opener only on
+    // the text up to the last `>` says the same in one pass, where `[^>]*>`
+    // would rescan to the end from every unterminated `<p `.
+    const opener =
+      /<\/?(?:p|div|span|br|hr|h[1-6]|ul|ol|li|dl|dt|dd|pre|code|blockquote|b|i|u|s|strong|em|del|ins|mark|small|sub|sup|a|img|figure|figcaption|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|section|article|header|footer|main|aside|nav|details|summary|font|center)(?=[\s/>])/i;
+    const hasTag =
+      raw.includes('<!--') ||
+      opener.test(raw.slice(0, raw.lastIndexOf('>') + 1));
+    if (!hasTag) return false;
     if (this.looksLikeStoredHtml(raw)) return true;
     return !this._hasMarkdownTableDelimiter(this._textOutsideHtmlElements(raw));
   }
@@ -726,32 +732,125 @@ export class Utils {
     const block = /^(?:p|div|section|article|header|footer|aside|h[1-6])$/;
     // One pass over whole tags (and comments), so a `<p` inside another
     // tag's quoted attribute is consumed with that tag, never matched alone.
-    const tag =
-      /<!--[\s\S]*?-->|<(\/?)([a-z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>(\n?)/gi;
+    const source = String(html ?? '').replace(/\r\n/g, '\n');
+    let out = '';
+    let cursor = 0;
+    for (const token of this._scanHtmlTags(source)) {
+      out += source.slice(cursor, token.index);
+      cursor = token.end;
+      const match = source.slice(token.index, token.end);
+      if (token.comment) {
+        out += match;
+        continue;
+      }
+      const name = token.name.toLowerCase();
+      let replacement = match;
+      // A name must end at a tag boundary: `<p-card>` is not `<p>`.
+      if (token.rest && !/^[\s/]/.test(token.rest)) {
+        // Not a tag this marks; keep it as written.
+      } else if (token.slash) {
+        if (block.test(name)) replacement = br + br;
+      } else if (name === 'br') {
+        replacement = br;
+        // `<br>` also takes the newline that follows it.
+        if (source[token.end] === '\n') cursor += 1;
+      } else if (block.test(name)) {
+        // Opening block tags break too, so `<td>First<p>Second</p></td>`
+        // is seen as two lines; extra breaks collapse later.
+        replacement = br;
+      } else if (name === 'li') {
+        replacement = br + li;
+      }
+      out += replacement;
+    }
+    out += source.slice(cursor);
     return (
-      String(html ?? '')
-        .replace(/\r\n/g, '\n')
-        .replace(tag, (match, slash, rawName, rest, newline) => {
-          if (!rawName) return match;
-          const name = rawName.toLowerCase();
-          // A name must end at a tag boundary: `<p-card>` is not `<p>`.
-          if (rest && !/^[\s/]/.test(rest)) return match;
-          const tail = newline || '';
-          if (slash) {
-            return block.test(name) ? br + br + tail : match;
-          }
-          if (name === 'br') return br;
-          // Opening block tags break too, so `<td>First<p>Second</p></td>` is
-          // seen as two lines; extra breaks collapse later.
-          if (block.test(name)) return br + tail;
-          if (name === 'li') return br + li + tail;
-          return match;
-        })
+      out
         // A list item's text stays on its bullet even when wrapped in <p>:
         // drop the breaks and source whitespace right after the marker, but
         // keep the break before a nested item so it starts its own line.
         .replace(new RegExp(`${li}(?:[ \\t\\n\\f]|${br}(?!${li}))*`, 'g'), '• ')
     );
+  }
+
+  /**
+   * Find HTML tags and comments in one linear pass, matching what
+   * `/<!--[\s\S]*?-->|<(\/?)([a-z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi`
+   * finds. That regex rescans to the end of the text from every `<` that
+   * never closes, which is quadratic; here the end of each run of attribute
+   * text is precomputed right to left, so every `<` is checked in constant
+   * time.
+   * @param {string} source
+   * @param {{ wordBoundary?: boolean }} [opts] wordBoundary: the name ends
+   *   at a word boundary as `\b` would place it (trailing hyphens become
+   *   attribute text)
+   * @returns {{index:number, end:number, comment:boolean, slash:boolean,
+   *   name:string, rest:string}[]}
+   */
+  static _scanHtmlTags(source, { wordBoundary = false } = {}) {
+    const s = String(source ?? '');
+    const n = s.length;
+    // tagEnd[i]: index of the `>` closing attribute text that starts at i,
+    // or -1. Quoted values are skipped whole; an unclosed quote fails.
+    const tagEnd = new Int32Array(n + 1).fill(-1);
+    let nextDouble = -1;
+    let nextSingle = -1;
+    for (let i = n - 1; i >= 0; i -= 1) {
+      const ch = s[i];
+      if (ch === '>') tagEnd[i] = i;
+      else if (ch === '"' || ch === "'") {
+        const close = ch === '"' ? nextDouble : nextSingle;
+        tagEnd[i] = close === -1 ? -1 : tagEnd[close + 1];
+      } else tagEnd[i] = tagEnd[i + 1];
+      if (ch === '"') nextDouble = i;
+      else if (ch === "'") nextSingle = i;
+    }
+    const tokens = [];
+    let commentsOpen = true;
+    let i = s.indexOf('<');
+    while (i !== -1) {
+      if (commentsOpen && s.startsWith('<!--', i)) {
+        const close = s.indexOf('-->', i + 4);
+        if (close !== -1) {
+          const end = close + 3;
+          tokens.push({
+            index: i,
+            end,
+            comment: true,
+            slash: false,
+            name: '',
+            rest: '',
+          });
+          i = s.indexOf('<', end);
+          continue;
+        }
+        // No `-->` after this one, so none after any later `<!--` either.
+        commentsOpen = false;
+      }
+      let j = i + 1;
+      const slash = s[j] === '/';
+      if (slash) j += 1;
+      if (j < n && /[a-z]/i.test(s[j])) {
+        let k = j + 1;
+        while (k < n && /[\w-]/.test(s[k])) k += 1;
+        if (wordBoundary) while (s[k - 1] === '-') k -= 1;
+        const gt = tagEnd[k];
+        if (gt !== -1) {
+          tokens.push({
+            index: i,
+            end: gt + 1,
+            comment: false,
+            slash,
+            name: s.slice(j, k),
+            rest: s.slice(k, gt),
+          });
+          i = s.indexOf('<', gt + 1);
+          continue;
+        }
+      }
+      i = s.indexOf('<', i + 1);
+    }
+    return tokens;
   }
 
   /** Private-use marker for an explicit break during HTML-to-Markdown. */
@@ -822,9 +921,11 @@ export class Utils {
           const lines = String(c.textContent || '')
             .split(this._HTML_BREAK)
             .map((line) => this._foldHtmlWhitespace(line));
-          while (lines.length && !lines[0]) lines.shift();
-          while (lines.length && !lines.at(-1)) lines.pop();
-          return lines.join(this._HTML_BREAK);
+          // Trim empty edge lines with one slice, not a shift per line.
+          const first = lines.findIndex(Boolean);
+          if (first === -1) return '';
+          const last = lines.findLastIndex(Boolean);
+          return lines.slice(first, last + 1).join(this._HTML_BREAK);
         })
         .filter(Boolean)
         .join(this._HTML_BREAK);
@@ -1170,8 +1271,10 @@ export class Utils {
     const escaped = foundry.utils.escapeHTML(protectedReferences);
     const withoutImages = this._replaceMarkdownLinks(escaped, true, park);
     const withoutLinks = this._replaceMarkdownLinks(withoutImages, false, park);
+    // An autolink cannot contain `<`, so a candidate stops at the next
+    // `&lt;` instead of rescanning to the end from every one of them.
     const withoutAutolinks = withoutLinks.replace(
-      /&lt;([^\s<>]+?)&gt;/gi,
+      /&lt;((?:(?!&lt;|&gt;)[^\s<>])+)&gt;/gi,
       (m, value) => {
         const isHttp = /^https?:\/\//i.test(value);
         const isMailto = /^mailto:/i.test(value);
@@ -1512,9 +1615,19 @@ export class Utils {
 
   /** Return only text that is outside complete HTML elements. */
   static _textOutsideHtmlElements(text) {
-    const source = String(text ?? '').replace(/<!--[\s\S]*?-->/g, (comment) =>
-      comment.replace(/[^\n]/g, '')
-    );
+    // Blank comments, keeping their line breaks. Only text up to the last
+    // `-->` can hold a closed comment, so an unclosed `<!--` after it is
+    // never rescanned to the end.
+    const raw = String(text ?? '');
+    const lastClose = raw.lastIndexOf('-->');
+    const source =
+      lastClose === -1
+        ? raw
+        : raw
+            .slice(0, lastClose + 3)
+            .replace(/<!--[\s\S]*?-->/g, (comment) =>
+              comment.replace(/[^\n]/g, '')
+            ) + raw.slice(lastClose + 3);
     const voidTags = new Set([
       'area',
       'base',
@@ -1531,21 +1644,30 @@ export class Utils {
       'track',
       'wbr',
     ]);
-    const tag = /<\/?([a-z][\w-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+    // Open elements, plus each name's stack positions, so a closing tag
+    // finds its opener without searching the whole stack.
     const stack = [];
+    const positions = new Map();
+    const popTo = (length) => {
+      while (stack.length > length) positions.get(stack.pop()).pop();
+    };
     let outside = '';
     let cursor = 0;
-    for (const match of source.matchAll(tag)) {
-      const between = source.slice(cursor, match.index);
+    // Comments are blanked above, so only tags come back here.
+    for (const tag of this._scanHtmlTags(source, { wordBoundary: true })) {
+      if (tag.comment) continue;
+      const between = source.slice(cursor, tag.index);
       outside += stack.length ? between.replace(/[^\n]/g, '') : between;
-      const name = match[1].toLowerCase();
-      if (/^<\//.test(match[0])) {
-        const openIdx = stack.lastIndexOf(name);
-        if (openIdx !== -1) stack.length = openIdx;
-      } else if (!voidTags.has(name) && !/\/\s*>$/.test(match[0])) {
+      const name = tag.name.toLowerCase();
+      if (tag.slash) {
+        const open = positions.get(name);
+        if (open?.length) popTo(open.at(-1));
+      } else if (!voidTags.has(name) && !/\/\s*$/.test(tag.rest)) {
+        if (!positions.has(name)) positions.set(name, []);
+        positions.get(name).push(stack.length);
         stack.push(name);
       }
-      cursor = match.index + match[0].length;
+      cursor = tag.end;
     }
     const tail = source.slice(cursor);
     outside += stack.length ? tail.replace(/[^\n]/g, '') : tail;
@@ -1571,8 +1693,8 @@ export class Utils {
       .replace(/&quot;/gi, '"')
       .replace(/&#39;/gi, "'");
     const withoutAutolinks = decoded
-      .replace(/<https?:\/\/[^>\s]+>/gi, ' ')
-      .replace(/<mailto:[^>\s]+>/gi, ' ')
+      .replace(/<https?:\/\/[^<>\s]+>/gi, ' ')
+      .replace(/<mailto:[^<>\s]+>/gi, ' ')
       .replace(/<[^\s<>]+@[^\s<>]+>/g, ' ');
     const outsideHtmlElements = this._textOutsideHtmlElements(withoutAutolinks);
     const hasMarkdownBlock = outsideHtmlElements
