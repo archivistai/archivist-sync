@@ -1057,7 +1057,9 @@ class ArchivistBasePageSheetV2 extends V2.HandlebarsApplicationMixin(
         }
       } else if (sheetType === 'recap' || sheetType === 'session') {
         console.log('[Archivist V2 Sheet] Syncing Recap/Session to API');
-        const payload = { title: nameNow };
+        // The summary is converted here, so the API layer must not parse the
+        // Markdown as HTML again.
+        const payload = Utils.markMarkdownPayload({ title: nameNow });
         // Only include summary if we actually read editor content this cycle
         if (htmlRead) payload.summary = Utils.toMarkdownIfHtml(String(html || ''));
         if (sessionDate) {
@@ -1133,10 +1135,12 @@ class ArchivistBasePageSheetV2 extends V2.HandlebarsApplicationMixin(
         }
       } else if (sheetType === 'journal') {
         console.log('[Archivist V2 Sheet] Syncing Journal to API');
-        const payload = {
+        // The content is converted here, so the API layer must not parse the
+        // Markdown as HTML again.
+        const payload = Utils.markMarkdownPayload({
           id: archivistId,
           title: nameNow,
-        };
+        });
         if (htmlRead) {
           payload.content = Utils.toMarkdownIfHtml(String(html || ''));
         }

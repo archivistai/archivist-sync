@@ -980,12 +980,12 @@ function installRealtimeSyncListeners() {
     const desc = String(
       item?.system?.description?.value || item?.system?.description || ''
     );
-    return {
+    return Utils.markMarkdownPayload({
       name,
-      description: Utils.toMarkdownIfHtml?.(desc) || desc,
+      description: Utils.toMarkdownIfHtml(desc),
       ...(image ? { image } : {}),
       campaign_id: worldId,
-    };
+    });
   };
 
   const toCharacterPayload = (actor) =>
@@ -1066,7 +1066,10 @@ function installRealtimeSyncListeners() {
       const pages = entry.pages?.contents || [];
       const textPage = pages.find((p) => p.type === 'text') || pages[0];
       const html = textPage?.text?.content || '';
-      const description = Utils.toMarkdownIfHtml?.(html) || html || '';
+      // Converted here, so each payload below is marked as Markdown and the
+      // API layer does not parse it as HTML again.
+      const description = Utils.toMarkdownIfHtml(html);
+      const md = (payload) => Utils.markMarkdownPayload(payload);
 
       let res = { success: false, data: null };
       if (
@@ -1081,42 +1084,54 @@ function installRealtimeSyncListeners() {
           type: sheetType === 'creature' ? 'Creature' : sheetType === 'npc' ? 'NPC' : 'PC',
           campaign_id: worldId,
         };
-        res = await archivistApi.createCharacter(apiKey, payload);
+        res = await archivistApi.createCharacter(apiKey, md(payload));
       } else if (sheetType === 'item') {
-        res = await archivistApi.createItem(apiKey, {
-          name: entry.name || 'Item',
-          description,
-          campaign_id: worldId,
-        });
+        res = await archivistApi.createItem(
+          apiKey,
+          md({
+            name: entry.name || 'Item',
+            description,
+            campaign_id: worldId,
+          })
+        );
       } else if (sheetType === 'location') {
         const rawImg = String(entry?.img || '').trim();
         const image = rawImg.startsWith('https://') ? rawImg : undefined;
-        res = await archivistApi.createLocation(apiKey, {
-          name: entry.name || 'Location',
-          description,
-          ...(image ? { image } : {}),
-          campaign_id: worldId,
-        });
+        res = await archivistApi.createLocation(
+          apiKey,
+          md({
+            name: entry.name || 'Location',
+            description,
+            ...(image ? { image } : {}),
+            campaign_id: worldId,
+          })
+        );
       } else if (sheetType === 'faction') {
         const rawImg = String(entry?.img || '').trim();
         const image = rawImg.startsWith('https://') ? rawImg : undefined;
-        res = await archivistApi.createFaction(apiKey, {
-          name: entry.name || 'Faction',
-          description,
-          ...(image ? { image } : {}),
-          campaign_id: worldId,
-        });
+        res = await archivistApi.createFaction(
+          apiKey,
+          md({
+            name: entry.name || 'Faction',
+            description,
+            ...(image ? { image } : {}),
+            campaign_id: worldId,
+          })
+        );
       } else if (sheetType === 'quest') {
         res = await archivistApi.createQuest(apiKey, {
           worldId,
           questName: entry.name || 'Quest',
         });
       } else if (sheetType === 'journal') {
-        res = await archivistApi.createJournal(apiKey, {
-          world_id: worldId,
-          title: entry.name || 'Journal',
-          content: description,
-        });
+        res = await archivistApi.createJournal(
+          apiKey,
+          md({
+            world_id: worldId,
+            title: entry.name || 'Journal',
+            content: description,
+          })
+        );
       }
 
       if (res.success && res.data?.id) {

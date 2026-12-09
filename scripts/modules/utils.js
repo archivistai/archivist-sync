@@ -1704,13 +1704,14 @@ export class Utils {
         descriptionLength: String(description || '').length,
       });
     } catch (_) {}
-    return {
+    // readActorDescription already converted it to Markdown.
+    return this.markMarkdownPayload({
       character_name: actor.name,
       player_name: actor?.system?.details?.player || '',
       description,
       type: isPC ? 'PC' : 'NPC',
       campaign_id: worldId,
-    };
+    });
   }
 
   /**
@@ -1724,13 +1725,13 @@ export class Utils {
     const text = this._extractJournalText(journal);
     // Strip leading image since we set it as a separate property
     const cleanedText = this.stripLeadingImage(text);
-    return {
+    return this.markMarkdownPayload({
       name: journal.name,
       // Journal pages store HTML — convert to Markdown for API
       description: this.toMarkdownIfHtml(cleanedText),
       ...(image ? { image } : {}),
       campaign_id: worldId,
-    };
+    });
   }
 
   /**
@@ -1744,12 +1745,12 @@ export class Utils {
     const text = this._extractJournalText(journal);
     // Strip leading image since we set it as a separate property
     const cleanedText = this.stripLeadingImage(text);
-    return {
+    return this.markMarkdownPayload({
       name: journal.name,
       description: this.toMarkdownIfHtml(cleanedText),
       ...(image ? { image } : {}),
       campaign_id: worldId,
-    };
+    });
   }
 
   /**

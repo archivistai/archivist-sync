@@ -1277,8 +1277,7 @@ export class WorldSetupDialog extends foundry.applications.api.HandlebarsApplica
           const v = String(s || '').trim();
           return v.startsWith('https://') ? v : undefined;
         };
-        const toPlain = (html) =>
-          Utils.toMarkdownIfHtml?.(String(html || '')) || String(html || '');
+        const toPlain = (html) => Utils.toMarkdownIfHtml(String(html || ''));
         const gatherDescription = () => {
           try {
             const docType = doc?.documentName;
@@ -1320,27 +1319,28 @@ export class WorldSetupDialog extends foundry.applications.api.HandlebarsApplica
         if (kind === 'PC' || kind === 'NPC' || kind === 'CREATURE') {
           const image = httpsOnly(doc?.img);
           const description = gatherDescription();
-          return {
+          // Already Markdown: the API layer must not parse it as HTML again.
+          return Utils.markMarkdownPayload({
             character_name: String(doc?.name || ''),
             ...(description ? { description } : {}),
             ...(image ? { image } : {}),
-          };
+          });
         }
         if (kind === 'Item') {
           const image = httpsOnly(doc?.img);
           const description = gatherDescription();
-          return {
+          return Utils.markMarkdownPayload({
             name: String(doc?.name || ''),
             ...(description ? { description } : {}),
             ...(image ? { image } : {}),
-          };
+          });
         }
         if (kind === 'Location') {
           const description = gatherDescription();
-          return {
+          return Utils.markMarkdownPayload({
             name: String(doc?.name || ''),
             ...(description ? { description } : {}),
-          };
+          });
         }
         return {};
       };

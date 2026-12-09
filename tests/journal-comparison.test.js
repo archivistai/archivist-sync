@@ -776,3 +776,41 @@ test('payloads marked as Markdown are not parsed as HTML again', async (t) => {
   );
   assert.equal(strip.mock.callCount(), 1);
 });
+
+test('a converted table with a literal <p> cell survives a marked save', async (t) => {
+  const { ArchivistApiService } = await import(
+    '../scripts/services/archivist-api.js'
+  );
+  const api = new ArchivistApiService();
+  // What the sheet's save converts `<th>&lt;p&gt;</th>` to.
+  const content = '| Element | <p> |\n| --- | --- |\n| para | block |';
+  // Unmarked, the literal tag hides the table from the heuristic.
+  assert.equal(Utils.isHtmlToConvert(content), true);
+  const reparse = t.mock.method(Utils, 'toMarkdownIfHtml', () => {
+    throw new Error('Markdown was parsed as HTML a second time');
+  });
+  const payload = api._normalizePayload(
+    Utils.markMarkdownPayload({ id: 'j1', title: 'Tags', content })
+  );
+  assert.equal(reparse.mock.callCount(), 0);
+  assert.equal(payload.content, content);
+});
+
+test('API payload builders mark their converted descriptions', () => {
+  const journal = {
+    name: 'Guild',
+    img: '',
+    pages: { contents: [{ type: 'text', text: { content: '' } }] },
+  };
+  for (const payload of [
+    Utils.toApiFactionPayload(journal, 'w'),
+    Utils.toApiLocationPayload(journal, 'w'),
+  ]) {
+    assert.equal(payload[Utils.MARKDOWN_PAYLOAD], true);
+    assert.deepEqual(Object.keys(payload), [
+      'name',
+      'description',
+      'campaign_id',
+    ]);
+  }
+});
